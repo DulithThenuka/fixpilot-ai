@@ -1,0 +1,7 @@
+<Solution>
+  <Project Path="FixPilot.API/FixPilot.API.csproj" />
+  <Project Path="FixPilot.Application/FixPilot.Application.csproj" />
+  <Project Path="FixPilot.Domain/FixPilot.Domain.csproj" />
+  <Project Path="FixPilot.Infrastructure/FixPilot.Infrastructure.csproj" />
+  <Project Path="FixPilot.Tests/FixPilot.Tests.csproj" />
+</Solution>
