@@ -6,7 +6,7 @@ using Microsoft.EntityFrameworkCore;
 namespace FixPilot.API.Controllers;
 
 [ApiController]
-[Authorize]
+[Authorize(Roles = "Admin,Owner,Manager")]
 [Route("api/technicians")]
 public sealed class TechniciansController(FixPilotDbContext db) : ControllerBase
 {

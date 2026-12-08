@@ -1,3 +1,4 @@
+using FixPilot.API.Services;
 using FixPilot.Domain;
 using FixPilot.Infrastructure;
 using Microsoft.AspNetCore.Authorization;
@@ -7,7 +8,7 @@ using Microsoft.EntityFrameworkCore;
 namespace FixPilot.API.Controllers;
 
 [ApiController]
-[Authorize]
+[Authorize(Roles = "Admin,Owner,Manager")]
 [Route("api/requests")]
 public sealed class ServiceRequestsController(FixPilotDbContext db) : ControllerBase
 {
@@ -42,7 +43,12 @@ public sealed class ServiceRequestsController(FixPilotDbContext db) : Controller
         if (!await db.Customers.AnyAsync(item => item.Id == input.CustomerId && item.OrganizationId == organizationId))
             return BadValidation("The selected customer does not belong to this organization.");
 
-        var analysis = Analyze(input.Title, input.Description);
+        var categories = await db.ServiceCategories.AsNoTracking()
+            .Where(item => item.OrganizationId == organizationId && item.IsActive)
+            .OrderBy(item => item.SortOrder)
+            .ToListAsync();
+        var analysis = ServiceCategoryClassifier.Classify(
+            input.Title, input.Description, categories);
         var request = new ServiceRequest
         {
             OrganizationId = organizationId,
@@ -108,27 +114,6 @@ public sealed class ServiceRequestsController(FixPilotDbContext db) : Controller
         ValidationProblem(new ValidationProblemDetails(
             new Dictionary<string, string[]> { ["request"] = [message] })
         { Status = StatusCodes.Status400BadRequest });
-
-    private static (string Category, RequestPriority Priority, string Summary, double Confidence) Analyze(
-        string title, string description)
-    {
-        var text = $"{title} {description}".ToLowerInvariant();
-        var (category, priority, confidence) = text switch
-        {
-            var value when value.Contains("network") || value.Contains("internet") || value.Contains("wifi") =>
-                ("Networking", RequestPriority.High, 0.92),
-            var value when value.Contains("server") || value.Contains("database") =>
-                ("Infrastructure", RequestPriority.Critical, 0.95),
-            var value when value.Contains("air") || value.Contains("hvac") || value.Contains("temperature") =>
-                ("HVAC", RequestPriority.Medium, 0.89),
-            var value when value.Contains("camera") || value.Contains("security") =>
-                ("Security", RequestPriority.Medium, 0.87),
-            _ => ("General Service", RequestPriority.Medium, 0.72)
-        };
-        return (category, priority,
-            $"AI classified this as {category} and estimated {priority.ToString().ToLowerInvariant()} priority.",
-            confidence);
-    }
 
     private static ServiceRequestDto ToDto(ServiceRequest item) => new(
         item.Id, item.Reference, item.Title, item.Description, item.Category,

@@ -1,4 +1,5 @@
 using System.Security.Claims;
+using FixPilot.API.Services;
 using FixPilot.Domain;
 using FixPilot.Infrastructure;
 using Microsoft.AspNetCore.Authorization;
@@ -45,6 +46,12 @@ public sealed class CustomerPortalController(FixPilotDbContext db) : ControllerB
         var scope = await GetCustomerScope();
         if (scope is null) return NotFound();
 
+        var categories = await db.ServiceCategories.AsNoTracking()
+            .Where(item => item.OrganizationId == scope.OrganizationId && item.IsActive)
+            .OrderBy(item => item.SortOrder)
+            .ToListAsync();
+        var analysis = ServiceCategoryClassifier.Classify(
+            input.Title, input.Description, categories);
         var request = new ServiceRequest
         {
             OrganizationId = scope.OrganizationId,
@@ -52,11 +59,11 @@ public sealed class CustomerPortalController(FixPilotDbContext db) : ControllerB
             Reference = $"SR-{DateTime.UtcNow:yyMMdd}-{Random.Shared.Next(1000, 9999)}",
             Title = input.Title.Trim(),
             Description = input.Description.Trim(),
-            Category = AnalyzeCategory(input.Title, input.Description),
+            Category = analysis.Category,
             Status = RequestStatus.Triaged,
-            Priority = RequestPriority.Medium,
-            AiSummary = "AI triage classified this customer request for faster dispatch.",
-            AiConfidence = 0.78
+            Priority = analysis.Priority,
+            AiSummary = analysis.Summary,
+            AiConfidence = analysis.Confidence
         };
         db.ServiceRequests.Add(request);
         await db.SaveChangesAsync();
@@ -97,20 +104,6 @@ public sealed class CustomerPortalController(FixPilotDbContext db) : ControllerB
         return customer is null
             ? null
             : new CustomerScope(organizationId, customer.Id, customer.Name);
-    }
-
-    private static string AnalyzeCategory(string title, string description)
-    {
-        var text = $"{title} {description}".ToLowerInvariant();
-        if (text.Contains("network") || text.Contains("internet") || text.Contains("wifi"))
-            return "Networking";
-        if (text.Contains("server") || text.Contains("database"))
-            return "Infrastructure";
-        if (text.Contains("air") || text.Contains("hvac") || text.Contains("temperature"))
-            return "HVAC";
-        if (text.Contains("camera") || text.Contains("security"))
-            return "Security";
-        return "General Service";
     }
 
     private sealed record CustomerScope(Guid OrganizationId, Guid CustomerId, string CustomerName);
