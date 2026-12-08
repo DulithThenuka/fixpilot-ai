@@ -2,6 +2,8 @@
 
 FixPilot AI is a web-first field service and operations management SaaS platform. This repository contains the foundation milestone: a React + TypeScript frontend, modular ASP.NET Core backend, PostgreSQL database, Docker Compose setup, and initial organization tenant entity.
 
+See [docs/project-scope.md](docs/project-scope.md) for the product definition, target users, release scope, non-functional requirements, AI boundaries, milestones, and current implementation gaps.
+
 ## Project structure
 
 ```text
