@@ -129,14 +129,33 @@ The initial pilot goal is to learn whether the workflow saves coordination time 
 
 ## Current repository baseline
 
-The repository currently demonstrates a working Dockerized prototype with seeded demo organization data, staff/customer login, request listing and submission, rule-based triage, technician assignment, status updates, and dashboard/portal screens.
+The repository includes a Dockerized React, ASP.NET Core, and PostgreSQL application with the
+initial service-request workflow and the following Module 1 organization capabilities:
 
-The current implementation is **not yet production-ready**. In particular:
+- Owner-led organization registration, profile editing, time-zone selection, and lifecycle
+  management (active, suspended, archived)
+- Adaptive password hashing for new accounts, login, and multi-workspace sessions
+- Organization memberships, role administration, expiring invitations, acceptance, and revocation
+- Branch management and branch-scoped membership access
+- Organization business hours, holidays, and service categories
+- An organization dashboard and API-side role, membership, lifecycle, and tenant checks
 
-- Demo users and records are seeded at sign-in; organization provisioning and invitations are not complete.
-- The current password handling is demo-only and must be replaced with adaptive password hashing before production.
-- The triage logic is deterministic keyword matching, not an external LLM integration.
-- Database initialization uses `EnsureCreated`; versioned EF migrations are still required.
-- Request history, audit events, notifications, attachments, billing, and knowledge-base/RAG workflows are not complete.
-- Automated tests currently cover only a small portion of the workflow; tenant-isolation and API integration coverage are required.
+Module 1 has been exercised against Docker Compose, including registration, profile and dashboard
+reads, settings, invitation acceptance/revocation, branch scoping, role denial, workspace
+switching, cross-tenant access denial, and suspend/reactivate behavior. These manual checks do
+not replace an automated API integration-test suite.
+
+The application is **not yet production-ready**. Remaining gaps include:
+
+- Schema changes currently use `EnsureCreated` plus an idempotent PostgreSQL initializer; versioned
+  EF Core migrations and a documented upgrade/rollback procedure are still needed.
+- Invitation links are returned by the API, but no email-delivery provider is configured.
+- Branch access currently filters the branch list; existing customer, technician, and request
+  records are not branch-linked and therefore do not support branch-level filtering.
+- Demo users and records are still initialized during login for the starter/demo workflow.
+- AI triage remains deterministic keyword matching, not an external LLM integration.
+- Request audit/history, notifications, attachments, billing, and knowledge-base/RAG workflows
+  are not complete.
+- Automated coverage is limited; tenant-isolation, role, invitation, lifecycle, and request-flow
+  integration tests should be added before production use.
 

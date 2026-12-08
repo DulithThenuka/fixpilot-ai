@@ -72,20 +72,23 @@ dotnet test backend/FixPilot.slnx
 npm run build --prefix frontend
 ```
 
-## Current foundation
+## Module 1 — organization workspace foundation
 
-- Modular backend solution
-- PostgreSQL/EF Core infrastructure
-- Organization tenant aggregate
-- CORS configuration
-- Health endpoint
-- React status dashboard
-- Containerized API and frontend
+- Organization onboarding with owner account creation and secure password hashing
+- Organization profiles, time zones, and active/suspended/archived lifecycle
+- Organization memberships with owner, admin, manager, and technician roles
+- Workspace-aware sign-in and switching for users with multiple memberships
+- Hashed, expiring invitations with acceptance and revocation
+- Branch management and membership branch-access scopes
+- Business hours, holidays, and organization-specific service categories
+- Organization dashboard counts and API-enforced tenant/role checks
+- Idempotent PostgreSQL schema initialization for fresh and existing databases
 
 ## Implemented MVP workflow
 
 - JWT sign-in and demo organization seed data
 - Tenant-scoped organization, customer, technician, and request records
+- Admin/owner organization profile editing; workspace slug remains unchanged
 - AI-assisted request classification and priority assessment
 - Service-request creation and status workflow
 - Intelligent technician assignment
@@ -105,3 +108,12 @@ Customer demo account:
 
 - Email: `facilities@harborview.com`
 - Password: `demo123`
+
+## Module 1 status and remaining work
+
+Module 1 API and frontend flows are implemented and have been exercised against the
+Docker Compose stack. This is not a production-readiness claim: versioned EF Core
+migrations, automated API integration tests, email delivery for invitations, audit
+history, and branch-level filtering of existing customer/technician/request records
+remain future work. See [docs/project-scope.md](docs/project-scope.md) for the full
+scope and delivery gaps.
