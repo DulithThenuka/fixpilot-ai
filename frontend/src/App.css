@@ -151,6 +151,17 @@ input:focus, textarea:focus, select:focus { border-color: var(--cyan); box-shado
 .login-form .primary-button { width: 100%; height: 48px; margin-top: 4px; }
 .form-error { color: #c94a5a; font-size: 13px; }
 .demo-note { margin-top: 18px; color: #8791a2; font-size: 12px; text-align: center; }
+.login-mode-switch { display: flex; flex-wrap: wrap; justify-content: center; gap: 8px; margin-top: 16px; }
+.login-mode-switch button {
+  padding: 6px 8px;
+  border: 0;
+  background: transparent;
+  color: #536378;
+  font: inherit;
+  font-size: 12px;
+  font-weight: 700;
+  cursor: pointer;
+}
 
 .workspace {
   min-height: 100vh;
@@ -173,6 +184,24 @@ input:focus, textarea:focus, select:focus { border-color: var(--cyan); box-shado
 }
 
 .sidebar .brand-lockup { padding: 0 8px 28px; }
+.workspace-picker {
+  display: grid;
+  gap: 7px;
+  margin: 0 0 18px;
+  padding: 0 8px;
+  color: #9eabbc;
+  font-size: 11px;
+  font-weight: 800;
+}
+.workspace-picker select {
+  height: 38px;
+  padding: 0 8px;
+  border: 1px solid #2c394d;
+  background: #111c31;
+  color: #fff;
+  font-size: 11px;
+}
+.workspace-error { margin: -12px 8px 12px; color: #ffb9c1; font-size: 11px; }
 .sidebar nav { display: grid; gap: 5px; }
 .sidebar nav button {
   height: 44px;
@@ -208,6 +237,21 @@ input:focus, textarea:focus, select:focus { border-color: var(--cyan); box-shado
 .content-header { height: 58px; display: flex; align-items: flex-start; justify-content: space-between; margin-bottom: 22px; }
 .content-header p { margin: 0 0 3px; color: var(--muted); font-size: 12px; }
 .content-header h2 { margin: 0; font-size: 28px; letter-spacing: -0.035em; }
+
+.organization-settings { max-width: 720px; }
+.settings-card {
+  display: grid;
+  gap: 18px;
+  padding: 24px;
+  border: 1px solid var(--line);
+  border-radius: 12px;
+  background: #fff;
+}
+.settings-card h3 { margin: 0; font-size: 20px; }
+.settings-card label { display: grid; gap: 7px; color: var(--muted); font-size: 13px; font-weight: 700; }
+.settings-card input[readonly] { background: #f5f7f9; color: var(--muted); }
+.settings-card .primary-button { justify-self: start; }
+.settings-meta { margin: -8px 0 0; color: var(--muted); font-size: 12px; }
 
 .notice {
   height: 42px;
@@ -284,6 +328,7 @@ td small { display: block; margin-top: 4px; color: #97a1af; }
 .portal-account div { display: grid; text-align: right; }
 .portal-account strong { font-size: 13px; }
 .portal-account small { color: var(--muted); font-size: 11px; }
+.portal-account select { width: auto; max-width: 240px; height: 36px; padding: 0 8px; font-size: 11px; }
 .portal-account button { height: 36px; border: 1px solid #dde4ea; border-radius: 8px; background: #fff; color: #566276; font-size: 12px; font-weight: 800; cursor: pointer; }
 .portal-content { max-width: 1120px; margin: 0 auto; padding: 42px 24px 64px; }
 .portal-heading { display: flex; align-items: flex-end; justify-content: space-between; margin-bottom: 24px; }
@@ -335,10 +380,20 @@ td small { display: block; margin-top: 4px; color: #97a1af; }
   .sidebar { padding-inline: 12px; }
   .sidebar .brand-lockup strong, .sidebar nav button:not(.active)::after, .sidebar nav button { font-size: 0; }
   .sidebar .brand-lockup { justify-content: center; padding-inline: 0; }
+  .workspace-picker { margin: 0 0 14px; padding: 0; font-size: 0; }
+  .workspace-picker select { width: 52px; padding: 0 4px; font-size: 10px; }
+  .workspace-error { display: none; }
   .sidebar nav button { justify-content: center; }
   .sidebar nav button span { font-size: 16px; }
   .sidebar-footer { grid-template-columns: 38px; justify-content: center; }
   .sidebar-footer div, .sidebar-footer button { display: none; }
   .metric-grid { grid-template-columns: repeat(2, 1fr); }
   .summary-grid { grid-template-columns: 1fr; }
+}
+
+@media (max-width: 560px) {
+  .portal-header { padding: 0 14px; }
+  .portal-account { gap: 8px; }
+  .portal-account div { display: none; }
+  .portal-account select { max-width: 135px; }
 }
