@@ -145,6 +145,12 @@ reads, settings, invitation acceptance/revocation, branch scoping, role denial, 
 switching, cross-tenant access denial, and suspend/reactivate behavior. These manual checks do
 not replace an automated API integration-test suite.
 
+Module 2 now provides an assigned-work technician portal, status-checked progress updates and
+work-minute logging, customer-visible versus internal notes, completion submission, manager
+approval or rework, customer-scoped activity history, and approved resolution summaries. The full
+customer-to-technician-to-manager flow has been exercised against Docker Compose. Activity history
+starts when Module 2 is deployed; older requests are not backfilled with fabricated events.
+
 The application is **not yet production-ready**. Remaining gaps include:
 
 - Schema changes currently use `EnsureCreated` plus an idempotent PostgreSQL initializer; versioned
@@ -152,10 +158,12 @@ The application is **not yet production-ready**. Remaining gaps include:
 - Invitation links are returned by the API, but no email-delivery provider is configured.
 - Branch access currently filters the branch list; existing customer, technician, and request
   records are not branch-linked and therefore do not support branch-level filtering.
+- Binary evidence uploads and their storage lifecycle are not implemented; technicians can record
+  textual work notes and minutes only.
 - Demo users and records are still initialized during login for the starter/demo workflow.
 - AI triage remains deterministic keyword matching, not an external LLM integration.
-- Request audit/history, notifications, attachments, billing, and knowledge-base/RAG workflows
-  are not complete.
+- Request history is available for new events, but notifications, attachments, billing, and
+  knowledge-base/RAG workflows are not complete.
 - Automated coverage is limited; tenant-isolation, role, invitation, lifecycle, and request-flow
   integration tests should be added before production use.
 

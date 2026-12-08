@@ -79,3 +79,73 @@ public sealed class OrganizationMembershipTests
         Assert.Throws<InvalidOperationException>(() => invitation.Accept(DateTimeOffset.UtcNow));
     }
 }
+
+public sealed class ServiceRequestWorkflowTests
+{
+    [Fact]
+    public void RequestMustBeReviewedBeforeItCanBeCompleted()
+    {
+        var request = new FixPilot.Domain.ServiceRequest
+        {
+            Status = FixPilot.Domain.RequestStatus.Assigned
+        };
+
+        Assert.Throws<InvalidOperationException>(() =>
+            request.TransitionTo(FixPilot.Domain.RequestStatus.Completed));
+
+        request.TransitionTo(FixPilot.Domain.RequestStatus.InProgress);
+        request.TransitionTo(FixPilot.Domain.RequestStatus.CompletionSubmitted);
+        request.TransitionTo(FixPilot.Domain.RequestStatus.Completed);
+
+        Assert.Equal(FixPilot.Domain.RequestStatus.Completed, request.Status);
+    }
+
+    [Fact]
+    public void CompletedRequestCannotBeReopenedOrReassigned()
+    {
+        var request = new FixPilot.Domain.ServiceRequest
+        {
+            Status = FixPilot.Domain.RequestStatus.CompletionSubmitted
+        };
+        request.TransitionTo(FixPilot.Domain.RequestStatus.Completed);
+
+        Assert.Throws<InvalidOperationException>(() =>
+            request.TransitionTo(FixPilot.Domain.RequestStatus.InProgress));
+        Assert.Throws<InvalidOperationException>(() =>
+            request.AssignTo(Guid.NewGuid()));
+    }
+
+    [Fact]
+    public void AssignmentMovesOnlyAnUnstartedRequestIntoAssignedState()
+    {
+        var technicianId = Guid.NewGuid();
+        var request = new FixPilot.Domain.ServiceRequest
+        {
+            Status = FixPilot.Domain.RequestStatus.Triaged
+        };
+
+        request.AssignTo(technicianId);
+
+        Assert.Equal(technicianId, request.AssignedTechnicianId);
+        Assert.Equal(FixPilot.Domain.RequestStatus.Assigned, request.Status);
+        request.TransitionTo(FixPilot.Domain.RequestStatus.InProgress);
+        Assert.Throws<InvalidOperationException>(() =>
+            request.AssignTo(Guid.NewGuid()));
+    }
+
+    [Fact]
+    public void ActivityRejectsOutOfRangeWorkMinutes()
+    {
+        Assert.Throws<ArgumentOutOfRangeException>(() =>
+            new FixPilot.Domain.RequestActivity(
+                Guid.NewGuid(),
+                Guid.NewGuid(),
+                Guid.NewGuid(),
+                "Technician",
+                "Technician",
+                FixPilot.Domain.RequestActivityType.WorkUpdate,
+                "Work completed",
+                false,
+                1441));
+    }
+}

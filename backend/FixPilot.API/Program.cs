@@ -48,6 +48,7 @@ await using (var scope = app.Services.CreateAsyncScope())
 {
     var db = scope.ServiceProvider.GetRequiredService<FixPilotDbContext>();
     await ModuleOneSchemaInitializer.InitializeAsync(db);
+    await ModuleTwoSchemaInitializer.InitializeAsync(db);
 }
 
 if (app.Environment.IsDevelopment())

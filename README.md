@@ -84,6 +84,16 @@ npm run build --prefix frontend
 - Organization dashboard counts and API-enforced tenant/role checks
 - Idempotent PostgreSQL schema initialization for fresh and existing databases
 
+## Module 2 — customer and technician workflow
+
+- Technician-only work queues containing requests assigned to the signed-in technician
+- Technician progress updates with optional work minutes and customer-visible notes
+- Completion submission for manager review, with approval, closure, and rework
+- Request activity history with actor, timestamp, status changes, and visibility controls
+- Customer request timelines that exclude internal notes and pending completion details
+- Approved customer-facing resolution summaries
+- Request state transition validation and existing-database schema initialization
+
 ## Implemented MVP workflow
 
 - JWT sign-in and demo organization seed data
@@ -117,3 +127,8 @@ migrations, automated API integration tests, email delivery for invitations, aud
 history, and branch-level filtering of existing customer/technician/request records
 remain future work. See [docs/project-scope.md](docs/project-scope.md) for the full
 scope and delivery gaps.
+
+Module 2 customer-to-technician-to-manager workflow has also been exercised against
+Docker Compose. Binary evidence uploads and notifications are not included; there is
+no configured file-storage or email provider. Existing requests created before Module 2
+do not have historical activity entries.

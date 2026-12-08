@@ -36,6 +36,22 @@ public sealed class ServiceRequestsController(FixPilotDbContext db) : Controller
         return request is null ? NotFound() : Ok(ToDto(request));
     }
 
+    [HttpGet("{id:guid}/activity")]
+    public async Task<ActionResult<IEnumerable<RequestActivityDto>>> GetActivity(Guid id)
+    {
+        var organizationId = GetOrganizationId();
+        if (!await db.ServiceRequests.AnyAsync(item =>
+            item.Id == id && item.OrganizationId == organizationId))
+            return NotFound();
+
+        var activities = await db.RequestActivities.AsNoTracking()
+            .Where(item => item.ServiceRequestId == id &&
+                item.OrganizationId == organizationId)
+            .OrderBy(item => item.CreatedAt)
+            .ToListAsync();
+        return Ok(activities.Select(RequestActivityFactory.ToDto));
+    }
+
     [HttpPost]
     public async Task<ActionResult<ServiceRequestDto>> Create(CreateRequestRequest input)
     {
@@ -63,6 +79,9 @@ public sealed class ServiceRequestsController(FixPilotDbContext db) : Controller
             AiConfidence = analysis.Confidence
         };
         db.ServiceRequests.Add(request);
+        db.RequestActivities.Add(RequestActivityFactory.Create(
+            User, organizationId, request.Id, RequestActivityType.Submitted,
+            "Service request submitted.", true, toStatus: request.Status));
         await db.SaveChangesAsync();
         await db.Entry(request).Reference(item => item.Customer).LoadAsync();
         return CreatedAtAction(nameof(GetById), new { id = request.Id }, ToDto(request));
@@ -77,10 +96,26 @@ public sealed class ServiceRequestsController(FixPilotDbContext db) : Controller
             .Include(item => item.AssignedTechnician)
             .FirstOrDefaultAsync(item => item.Id == id && item.OrganizationId == organizationId);
         if (request is null) return NotFound();
-        if (!Enum.TryParse<RequestStatus>(input.Status, true, out var status))
+        if (!Enum.TryParse<RequestStatus>(input.Status, true, out var status) ||
+            !Enum.IsDefined(status))
             return BadValidation("Invalid request status.");
-        request.Status = status;
-        request.UpdatedAt = DateTimeOffset.UtcNow;
+        if (status is not (RequestStatus.Triaged or RequestStatus.Cancelled))
+            return BadValidation("Only triage or cancellation can be changed directly.");
+
+        var previousStatus = request.Status;
+        try
+        {
+            request.TransitionTo(status);
+        }
+        catch (InvalidOperationException exception)
+        {
+            return Conflict(new { message = exception.Message });
+        }
+
+        db.RequestActivities.Add(RequestActivityFactory.Create(
+            User, organizationId, request.Id, RequestActivityType.StatusChanged,
+            status == RequestStatus.Cancelled ? "Request cancelled." : "Request triaged.",
+            true, fromStatus: previousStatus, toStatus: status));
         await db.SaveChangesAsync();
         return Ok(ToDto(request));
     }
@@ -98,11 +133,89 @@ public sealed class ServiceRequestsController(FixPilotDbContext db) : Controller
             item.Id == input.TechnicianId && item.OrganizationId == organizationId);
         if (technician is null) return BadValidation("Technician not found.");
 
-        request.AssignedTechnicianId = technician.Id;
-        request.Status = RequestStatus.Assigned;
-        request.UpdatedAt = DateTimeOffset.UtcNow;
+        var previousStatus = request.Status;
+        try
+        {
+            request.AssignTo(technician.Id);
+        }
+        catch (ArgumentException exception)
+        {
+            return BadValidation(exception.Message);
+        }
+        catch (InvalidOperationException exception)
+        {
+            return Conflict(new { message = exception.Message });
+        }
+
+        db.RequestActivities.Add(RequestActivityFactory.Create(
+            User, organizationId, request.Id, RequestActivityType.Assigned,
+            $"Assigned to {technician.Name}.", true,
+            fromStatus: previousStatus, toStatus: RequestStatus.Assigned));
         await db.SaveChangesAsync();
         await db.Entry(request).Reference(item => item.AssignedTechnician).LoadAsync();
+        return Ok(ToDto(request));
+    }
+
+    [HttpPatch("{id:guid}/close")]
+    public async Task<ActionResult<ServiceRequestDto>> Close(Guid id, CloseRequestRequest input)
+    {
+        var organizationId = GetOrganizationId();
+        var request = await db.ServiceRequests
+            .Include(item => item.Customer)
+            .Include(item => item.AssignedTechnician)
+            .FirstOrDefaultAsync(item => item.Id == id && item.OrganizationId == organizationId);
+        if (request is null) return NotFound();
+
+        var previousStatus = request.Status;
+        try
+        {
+            request.SetResolutionSummary(input.CustomerSummary);
+            request.TransitionTo(RequestStatus.Completed);
+        }
+        catch (InvalidOperationException exception)
+        {
+            return Conflict(new { message = exception.Message });
+        }
+        catch (ArgumentException exception)
+        {
+            return BadValidation(exception.Message);
+        }
+
+        db.RequestActivities.Add(RequestActivityFactory.Create(
+            User, organizationId, request.Id, RequestActivityType.Completed,
+            request.ResolutionSummary!, true,
+            fromStatus: previousStatus, toStatus: RequestStatus.Completed));
+        await db.SaveChangesAsync();
+        return Ok(ToDto(request));
+    }
+
+    [HttpPost("{id:guid}/request-rework")]
+    public async Task<ActionResult<ServiceRequestDto>> RequestRework(
+        Guid id,
+        RequestReworkRequest input)
+    {
+        var organizationId = GetOrganizationId();
+        var request = await db.ServiceRequests
+            .Include(item => item.Customer)
+            .Include(item => item.AssignedTechnician)
+            .FirstOrDefaultAsync(item => item.Id == id && item.OrganizationId == organizationId);
+        if (request is null) return NotFound();
+
+        var previousStatus = request.Status;
+        try
+        {
+            request.TransitionTo(RequestStatus.InProgress);
+        }
+        catch (InvalidOperationException exception)
+        {
+            return Conflict(new { message = exception.Message });
+        }
+
+        db.RequestActivities.Add(RequestActivityFactory.Create(
+            User, organizationId, request.Id, RequestActivityType.StatusChanged,
+            input.Reason, false,
+            fromStatus: previousStatus, toStatus: RequestStatus.InProgress));
+        await db.SaveChangesAsync();
         return Ok(ToDto(request));
     }
 
@@ -119,6 +232,7 @@ public sealed class ServiceRequestsController(FixPilotDbContext db) : Controller
         item.Id, item.Reference, item.Title, item.Description, item.Category,
         item.Status.ToString(), item.Priority.ToString(), item.CreatedAt, item.UpdatedAt,
         item.AiSummary, item.AiConfidence,
+        item.ResolutionSummary,
         item.Customer is null ? null : new CustomerSummary(item.Customer.Id, item.Customer.Name),
         item.AssignedTechnician is null ? null :
             new TechnicianSummary(item.AssignedTechnician.Id, item.AssignedTechnician.Name));
@@ -127,10 +241,18 @@ public sealed class ServiceRequestsController(FixPilotDbContext db) : Controller
 public sealed record CreateRequestRequest(Guid CustomerId, string Title, string Description);
 public sealed record UpdateStatusRequest(string Status);
 public sealed record AssignRequest(Guid TechnicianId);
+public sealed record CloseRequestRequest(
+    [param: System.ComponentModel.DataAnnotations.Required]
+    [param: System.ComponentModel.DataAnnotations.StringLength(2000, MinimumLength = 2)]
+    string CustomerSummary);
+public sealed record RequestReworkRequest(
+    [param: System.ComponentModel.DataAnnotations.Required]
+    [param: System.ComponentModel.DataAnnotations.StringLength(1000, MinimumLength = 2)]
+    string Reason);
 public sealed record CustomerSummary(Guid Id, string Name);
 public sealed record TechnicianSummary(Guid Id, string Name);
 public sealed record ServiceRequestDto(
     Guid Id, string Reference, string Title, string Description, string Category,
     string Status, string Priority, DateTimeOffset CreatedAt, DateTimeOffset UpdatedAt,
-    string? AiSummary, double? AiConfidence, CustomerSummary? Customer,
+    string? AiSummary, double? AiConfidence, string? ResolutionSummary, CustomerSummary? Customer,
     TechnicianSummary? AssignedTechnician);

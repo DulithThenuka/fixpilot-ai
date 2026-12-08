@@ -34,10 +34,33 @@ public sealed class CustomerPortalController(FixPilotDbContext db) : ControllerB
                 item.Priority.ToString(),
                 item.CreatedAt,
                 item.UpdatedAt,
-                item.AssignedTechnician == null ? null : item.AssignedTechnician.Name))
+                item.AssignedTechnician == null ? null : item.AssignedTechnician.Name,
+                item.Status == RequestStatus.Completed ? item.ResolutionSummary : null))
             .ToListAsync();
 
         return Ok(requests);
+    }
+
+    [HttpGet("requests/{id:guid}/activity")]
+    public async Task<ActionResult<IEnumerable<RequestActivityDto>>> GetRequestActivity(Guid id)
+    {
+        var scope = await GetCustomerScope();
+        if (scope is null)
+            return NotFound();
+
+        var belongsToCustomer = await db.ServiceRequests.AnyAsync(item =>
+            item.Id == id && item.OrganizationId == scope.OrganizationId &&
+            item.CustomerId == scope.CustomerId);
+        if (!belongsToCustomer)
+            return NotFound();
+
+        var activities = await db.RequestActivities.AsNoTracking()
+            .Where(item => item.ServiceRequestId == id &&
+                item.OrganizationId == scope.OrganizationId &&
+                item.IsCustomerVisible)
+            .OrderBy(item => item.CreatedAt)
+            .ToListAsync();
+        return Ok(activities.Select(RequestActivityFactory.ToDto));
     }
 
     [HttpPost("requests")]
@@ -66,12 +89,15 @@ public sealed class CustomerPortalController(FixPilotDbContext db) : ControllerB
             AiConfidence = analysis.Confidence
         };
         db.ServiceRequests.Add(request);
+        db.RequestActivities.Add(RequestActivityFactory.Create(
+            User, scope.OrganizationId, request.Id, RequestActivityType.Submitted,
+            "Service request submitted.", true, toStatus: request.Status));
         await db.SaveChangesAsync();
 
         return Created(string.Empty, new PortalRequestDto(
             request.Id, request.Reference, request.Title, request.Description,
             request.Category, request.Status.ToString(), request.Priority.ToString(),
-            request.CreatedAt, request.UpdatedAt, null));
+            request.CreatedAt, request.UpdatedAt, null, null));
     }
 
     [HttpGet("summary")]
@@ -89,7 +115,9 @@ public sealed class CustomerPortalController(FixPilotDbContext db) : ControllerB
             scope.CustomerName,
             requests.Count,
             requests.Count(item => item.Status is RequestStatus.New or RequestStatus.Triaged),
-            requests.Count(item => item.Status is RequestStatus.Assigned or RequestStatus.InProgress),
+            requests.Count(item => item.Status is RequestStatus.Assigned or
+                RequestStatus.InProgress or RequestStatus.OnHold or
+                RequestStatus.CompletionSubmitted),
             requests.Count(item => item.Status == RequestStatus.Completed)));
     }
 
@@ -112,6 +140,7 @@ public sealed class CustomerPortalController(FixPilotDbContext db) : ControllerB
 public sealed record PortalCreateRequest(string Title, string Description);
 public sealed record PortalRequestDto(Guid Id, string Reference, string Title,
     string Description, string Category, string Status, string Priority,
-    DateTimeOffset CreatedAt, DateTimeOffset UpdatedAt, string? AssignedTechnician);
+    DateTimeOffset CreatedAt, DateTimeOffset UpdatedAt, string? AssignedTechnician,
+    string? ResolutionSummary);
 public sealed record CustomerPortalSummary(string CustomerName, int TotalRequests,
     int OpenRequests, int ActiveRequests, int CompletedRequests);

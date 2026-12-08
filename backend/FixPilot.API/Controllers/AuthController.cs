@@ -126,6 +126,18 @@ public sealed class AuthController(
 
         foreach (var branch in invitation.Branches)
             db.BranchAccess.Add(new BranchAccess(membership.Id, branch.BranchId));
+        if (invitation.Role == UserRole.Technician &&
+            !await db.Technicians.AnyAsync(item =>
+                item.OrganizationId == invitation.OrganizationId &&
+                item.Email.ToLower() == invitation.Email))
+        {
+            db.Technicians.Add(new Technician
+            {
+                OrganizationId = invitation.OrganizationId,
+                Name = user.Name,
+                Email = invitation.Email
+            });
+        }
         invitation.Accept(now);
 
         try

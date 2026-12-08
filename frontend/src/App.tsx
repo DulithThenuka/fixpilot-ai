@@ -62,10 +62,39 @@ type ServiceRequest = {
   status: string
   priority: string
   createdAt: string
+  updatedAt: string
   aiSummary: string
   aiConfidence: number
+  resolutionSummary: string | null
   customer: { id: string; name: string } | null
   assignedTechnician: { id: string; name: string } | null
+}
+
+type RequestActivity = {
+  id: string
+  type: string
+  actorName: string
+  actorRole: string
+  message: string
+  isCustomerVisible: boolean
+  minutesWorked: number | null
+  fromStatus: string | null
+  toStatus: string | null
+  createdAt: string
+}
+
+type TechnicianWorkOrder = {
+  id: string
+  reference: string
+  title: string
+  description: string
+  category: string
+  status: string
+  priority: string
+  createdAt: string
+  updatedAt: string
+  customer: string | null
+  resolutionSummary: string | null
 }
 
 const apiUrl = import.meta.env.VITE_API_URL ?? 'http://localhost:8080'
@@ -106,6 +135,11 @@ function App() {
 
   if (user.role === 'Customer') {
     return <CustomerPortal user={user} token={token} workspaces={workspaces}
+      onSessionChanged={applySession} onLogout={signOut} />
+  }
+
+  if (user.role === 'Technician') {
+    return <TechnicianPortal user={user} token={token} workspaces={workspaces}
       onSessionChanged={applySession} onLogout={signOut} />
   }
 
@@ -171,7 +205,9 @@ function Login({ onSuccess, error, setError }: {
       onSuccess(result as AuthSession)
       window.history.replaceState(null, '', window.location.pathname)
     } catch (reason) {
-      setError(reason instanceof Error ? reason.message : 'Unable to sign in')
+      setError(reason instanceof TypeError
+        ? 'Cannot reach the FixPilot API. Start the app services with "docker compose up --build", then try again.'
+        : reason instanceof Error ? reason.message : 'Unable to sign in')
     } finally {
       setLoading(false)
     }
@@ -182,10 +218,15 @@ function Login({ onSuccess, error, setError }: {
       <section className="login-brand">
         <div className="brand-lockup"><span className="brand-mark">FP</span><strong>FixPilot AI</strong></div>
         <div className="login-message">
-          <p className="eyebrow">Field operations, reimagined</p>
-          <h1>Resolve every service request with confidence.</h1>
-          <p>Classify issues, dispatch the right technician, and keep customers informed from one workspace.</p>
+          <p className="eyebrow">FIELD SERVICE OPERATIONS</p>
+          <h1>From first report to final sign-off.</h1>
+          <p>One clear path from customer request through technician work to manager approval.</p>
         </div>
+        <ol className="service-flow" aria-label="Service request workflow">
+          <li><span>01</span><strong>Request</strong><small>Capture the issue</small></li>
+          <li><span>02</span><strong>Assign</strong><small>Match a technician</small></li>
+          <li><span>03</span><strong>Review</strong><small>Approve the work</small></li>
+        </ol>
       </section>
       <section className="login-panel">
         <form className="login-form" onSubmit={submit}>
@@ -240,6 +281,7 @@ type PortalRequest = {
   createdAt: string
   updatedAt: string
   assignedTechnician: string | null
+  resolutionSummary: string | null
 }
 
 type PortalSummary = {
@@ -360,13 +402,288 @@ function CustomerPortal({ user, token, workspaces, onSessionChanged, onLogout }:
       </main>
 
       {showCreate && <PortalCreateDialog onClose={() => setShowCreate(false)} onCreate={createRequest} />}
-      {selected && <PortalRequestDialog request={selected} onClose={() => setSelected(null)} />}
+      {selected && <PortalRequestDialog request={selected} token={token} onClose={() => setSelected(null)} />}
+    </div>
+  )
+}
+
+function TechnicianPortal({ user, token, workspaces, onSessionChanged, onLogout }: {
+  user: AuthUser
+  token: string
+  workspaces: AuthWorkspace[]
+  onSessionChanged: (session: AuthSession) => void
+  onLogout: () => void
+}) {
+  const [workOrders, setWorkOrders] = useState<TechnicianWorkOrder[]>([])
+  const [selected, setSelected] = useState<TechnicianWorkOrder | null>(null)
+  const [error, setError] = useState('')
+  const [loading, setLoading] = useState(true)
+  const [switchingWorkspace, setSwitchingWorkspace] = useState(false)
+
+  const loadWorkOrders = useCallback(async () => {
+    const response = await fetch(`${apiUrl}/api/technician-portal/work-orders`, {
+      headers: { Authorization: `Bearer ${token}` },
+    })
+    const result = await response.json().catch(() => null)
+    if (!response.ok)
+      throw new Error(result?.message ?? 'Could not load assigned work.')
+    return result as TechnicianWorkOrder[]
+  }, [token])
+
+  useEffect(() => {
+    let active = true
+    loadWorkOrders()
+      .then((items) => { if (active) setWorkOrders(items) })
+      .catch((reason: unknown) => {
+        if (active)
+          setError(reason instanceof Error ? reason.message : 'Could not load assigned work.')
+      })
+      .finally(() => { if (active) setLoading(false) })
+    return () => { active = false }
+  }, [loadWorkOrders])
+
+  async function refresh() {
+    try {
+      setWorkOrders(await loadWorkOrders())
+      setError('')
+    } catch (reason) {
+      setError(reason instanceof Error ? reason.message : 'Could not load assigned work.')
+    }
+  }
+
+  async function switchWorkspace(organizationId: string) {
+    setSwitchingWorkspace(true)
+    setError('')
+    try {
+      const response = await fetch(`${apiUrl}/api/auth/switch-workspace`, {
+        method: 'POST',
+        headers: { Authorization: `Bearer ${token}`, 'Content-Type': 'application/json' },
+        body: JSON.stringify({ organizationId }),
+      })
+      const result = await response.json().catch(() => null)
+      if (!response.ok)
+        throw new Error(result?.message ?? 'Could not switch workspace.')
+      onSessionChanged(result as AuthSession)
+    } catch (reason) {
+      setError(reason instanceof Error ? reason.message : 'Could not switch workspace.')
+    } finally {
+      setSwitchingWorkspace(false)
+    }
+  }
+
+  return (
+    <div className="portal-page">
+      <header className="portal-header">
+        <div className="brand-lockup"><span className="brand-mark">FP</span><strong>FixPilot</strong></div>
+        <div className="portal-account">
+          <div><strong>{user.name}</strong><small>Technician workspace</small></div>
+          {workspaces.length > 1 && <select aria-label="Switch workspace" value={user.organizationId}
+            disabled={switchingWorkspace}
+            onChange={(event) => void switchWorkspace(event.target.value)}>
+            {workspaces.map((workspace) => <option value={workspace.organizationId} key={workspace.organizationId}>
+              {workspace.organizationName} · {workspace.role}
+            </option>)}
+          </select>}
+          <button onClick={onLogout}>Sign out</button>
+        </div>
+      </header>
+      <main className="portal-content">
+        <div className="portal-heading">
+          <div><p className="eyebrow">{user.organizationName}</p><h1>Assigned work</h1></div>
+          <button className="secondary-button" onClick={() => void refresh()}>Refresh</button>
+        </div>
+        {error && <p className="form-error">{error}</p>}
+        {loading ? <div className="empty-state"><span>Loading assigned work...</span></div>
+          : workOrders.length === 0
+            ? <div className="empty-state"><strong>No assigned work</strong><span>New assignments will appear here.</span></div>
+            : <section className="work-order-list">
+              {workOrders.map((workOrder) => (
+                <button className="work-order-card" key={workOrder.id} onClick={() => setSelected(workOrder)}>
+                  <div className="work-order-top">
+                    <span className={`badge priority-${workOrder.priority.toLowerCase()}`}>{workOrder.priority}</span>
+                    <span className={`portal-status status-${workOrder.status.toLowerCase()}`}>{formatStatus(workOrder.status)}</span>
+                  </div>
+                  <h2>{workOrder.title}</h2>
+                  <p>{workOrder.reference} · {workOrder.category}</p>
+                  <p>{workOrder.customer ?? 'Customer'} · Updated {new Date(workOrder.updatedAt).toLocaleString()}</p>
+                  <span className="work-order-open">Open work order →</span>
+                </button>
+              ))}
+            </section>}
+      </main>
+      {selected && <TechnicianWorkOrderDialog
+        workOrder={selected}
+        token={token}
+        onClose={() => setSelected(null)}
+        onUpdated={refresh}
+      />}
+    </div>
+  )
+}
+
+function TechnicianWorkOrderDialog({ workOrder, token, onClose, onUpdated }: {
+  workOrder: TechnicianWorkOrder
+  token: string
+  onClose: () => void
+  onUpdated: () => Promise<void>
+}) {
+  const [activities, setActivities] = useState<RequestActivity[]>([])
+  const [status, setStatus] = useState(workOrder.status === 'Assigned' ? 'InProgress' : workOrder.status)
+  const [note, setNote] = useState('')
+  const [minutesWorked, setMinutesWorked] = useState('')
+  const [customerVisible, setCustomerVisible] = useState(false)
+  const [summary, setSummary] = useState(workOrder.resolutionSummary ?? '')
+  const [error, setError] = useState('')
+  const [saving, setSaving] = useState(false)
+
+  useEffect(() => {
+    let active = true
+    fetch(`${apiUrl}/api/technician-portal/work-orders/${workOrder.id}/activity`, {
+      headers: { Authorization: `Bearer ${token}` },
+    })
+      .then(async (response) => {
+        if (!response.ok)
+          throw new Error('Could not load work history.')
+        return response.json() as Promise<RequestActivity[]>
+      })
+      .then((items) => { if (active) setActivities(items) })
+      .catch((reason: unknown) => {
+        if (active)
+          setError(reason instanceof Error ? reason.message : 'Could not load work history.')
+      })
+    return () => { active = false }
+  }, [token, workOrder.id])
+
+  async function submitUpdate(event: FormEvent) {
+    event.preventDefault()
+    setSaving(true)
+    setError('')
+    try {
+      const response = await fetch(`${apiUrl}/api/technician-portal/work-orders/${workOrder.id}/updates`, {
+        method: 'POST',
+        headers: { Authorization: `Bearer ${token}`, 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          status,
+          note,
+          minutesWorked: minutesWorked ? Number(minutesWorked) : null,
+          customerVisible,
+        }),
+      })
+      const result = await response.json().catch(() => null)
+      if (!response.ok)
+        throw new Error(result?.message ?? 'Could not save work update.')
+      await onUpdated()
+      onClose()
+    } catch (reason) {
+      setError(reason instanceof Error ? reason.message : 'Could not save work update.')
+    } finally {
+      setSaving(false)
+    }
+  }
+
+  async function submitCompletion(event: FormEvent) {
+    event.preventDefault()
+    setSaving(true)
+    setError('')
+    try {
+      const response = await fetch(`${apiUrl}/api/technician-portal/work-orders/${workOrder.id}/completion`, {
+        method: 'POST',
+        headers: { Authorization: `Bearer ${token}`, 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          customerSummary: summary,
+          minutesWorked: minutesWorked ? Number(minutesWorked) : null,
+        }),
+      })
+      const result = await response.json().catch(() => null)
+      if (!response.ok)
+        throw new Error(result?.message ?? 'Could not submit work for review.')
+      await onUpdated()
+      onClose()
+    } catch (reason) {
+      setError(reason instanceof Error ? reason.message : 'Could not submit work for review.')
+    } finally {
+      setSaving(false)
+    }
+  }
+
+  const canUpdate = workOrder.status === 'Assigned' ||
+    workOrder.status === 'InProgress' || workOrder.status === 'OnHold'
+
+  return (
+    <div className="dialog-backdrop" onMouseDown={onClose}>
+      <article className="dialog work-order-dialog" onMouseDown={(event) => event.stopPropagation()}>
+        <div className="dialog-heading">
+          <div><p className="eyebrow">{workOrder.reference}</p><h3>{workOrder.title}</h3></div>
+          <button type="button" onClick={onClose}>×</button>
+        </div>
+        <dl className="detail-grid">
+          <div><dt>Customer</dt><dd>{workOrder.customer ?? '—'}</dd></div>
+          <div><dt>Status</dt><dd>{formatStatus(workOrder.status)}</dd></div>
+          <div><dt>Priority</dt><dd>{workOrder.priority}</dd></div>
+          <div><dt>Category</dt><dd>{workOrder.category}</dd></div>
+        </dl>
+        <div className="detail-description"><dt>Issue</dt><dd>{workOrder.description}</dd></div>
+        <ActivityTimeline activities={activities} />
+        {canUpdate && <form className="workflow-form" onSubmit={submitUpdate}>
+          <h4>Record work update</h4>
+          <label>Status
+            <select value={status} onChange={(event) => setStatus(event.target.value)}>
+              {['InProgress', 'OnHold'].map((value) => <option key={value} value={value}>{formatStatus(value)}</option>)}
+            </select>
+          </label>
+          <label>Work notes<textarea value={note} onChange={(event) => setNote(event.target.value)} required minLength={2} maxLength={2000} /></label>
+          <label>Minutes worked<input type="number" min="0" max="1440" value={minutesWorked} onChange={(event) => setMinutesWorked(event.target.value)} /></label>
+          <label className="checkbox-label"><input type="checkbox" checked={customerVisible} onChange={(event) => setCustomerVisible(event.target.checked)} /> Share this update with the customer</label>
+          <button className="primary-button" disabled={saving}>{saving ? 'Saving...' : 'Save update'}</button>
+        </form>}
+        {workOrder.status === 'InProgress' && <form className="workflow-form" onSubmit={submitCompletion}>
+          <h4>Submit work for review</h4>
+          <label>Customer-facing completion summary
+            <textarea value={summary} onChange={(event) => setSummary(event.target.value)} required minLength={2} maxLength={2000} />
+          </label>
+          <button className="primary-button" disabled={saving}>{saving ? 'Submitting...' : 'Submit for review'}</button>
+        </form>}
+        {workOrder.status === 'CompletionSubmitted' && <p className="review-pending">Your completion is waiting for manager review.</p>}
+        {workOrder.status === 'Completed' && workOrder.resolutionSummary &&
+          <div className="detail-description"><dt>Approved resolution</dt><dd>{workOrder.resolutionSummary}</dd></div>}
+        {error && <p className="form-error">{error}</p>}
+        <div className="dialog-actions"><button type="button" className="secondary-button" onClick={onClose}>Close</button></div>
+      </article>
     </div>
   )
 }
 
 function formatStatus(status: string) {
-  return status === 'InProgress' ? 'In progress' : status
+  if (status === 'InProgress') return 'In progress'
+  if (status === 'OnHold') return 'On hold'
+  if (status === 'CompletionSubmitted') return 'Awaiting review'
+  return status
+}
+
+function ActivityTimeline({ activities, showVisibility = false }: {
+  activities: RequestActivity[]
+  showVisibility?: boolean
+}) {
+  return (
+    <section className="activity-timeline">
+      <h4>Activity</h4>
+      {activities.length === 0
+        ? <p>No activity recorded yet.</p>
+        : activities.map((activity) => (
+          <article className="activity-entry" key={activity.id}>
+            <div className="activity-entry-heading">
+              <strong>{activity.actorName}</strong>
+              <time dateTime={activity.createdAt}>{new Date(activity.createdAt).toLocaleString()}</time>
+            </div>
+            <p>{activity.message}</p>
+            {activity.minutesWorked !== null && <small>{activity.minutesWorked} minutes logged</small>}
+            {showVisibility && <span className={`activity-visibility ${activity.isCustomerVisible ? 'public' : ''}`}>
+              {activity.isCustomerVisible ? 'Customer visible' : 'Internal'}
+            </span>}
+          </article>
+        ))}
+    </section>
+  )
 }
 
 function PortalCreateDialog({ onClose, onCreate }: {
@@ -400,15 +717,38 @@ function PortalCreateDialog({ onClose, onCreate }: {
   )
 }
 
-function PortalRequestDialog({ request, onClose }: { request: PortalRequest; onClose: () => void }) {
-  const steps = ['New', 'Triaged', 'Assigned', 'InProgress', 'Completed']
-  const normalized = request.status === 'New' ? 'New'
-    : request.status === 'Triaged' ? 'Triaged'
-    : request.status === 'Assigned' ? 'Assigned'
-    : request.status === 'InProgress' ? 'InProgress'
-    : request.status === 'Completed' ? 'Completed'
-    : 'Triaged'
-  const currentStep = steps.indexOf(normalized)
+function PortalRequestDialog({ request, token, onClose }: {
+  request: PortalRequest
+  token: string
+  onClose: () => void
+}) {
+  const [activities, setActivities] = useState<RequestActivity[]>([])
+  const [activityError, setActivityError] = useState('')
+
+  useEffect(() => {
+    let active = true
+    fetch(`${apiUrl}/api/customer-portal/requests/${request.id}/activity`, {
+      headers: { Authorization: `Bearer ${token}` },
+    })
+      .then(async (response) => {
+        if (!response.ok)
+          throw new Error('Could not load request updates.')
+        return response.json() as Promise<RequestActivity[]>
+      })
+      .then((items) => { if (active) setActivities(items) })
+      .catch((reason: unknown) => {
+        if (active)
+          setActivityError(reason instanceof Error ? reason.message : 'Could not load request updates.')
+      })
+    return () => { active = false }
+  }, [request.id, token])
+
+  const visibleStep = request.status === 'Completed' ? 4
+    : request.status === 'CompletionSubmitted' ? 3
+    : request.status === 'InProgress' || request.status === 'OnHold' ? 3
+    : request.status === 'Assigned' ? 2
+    : request.status === 'Triaged' ? 1
+    : 0
 
   return (
     <div className="dialog-backdrop" onMouseDown={onClose}>
@@ -416,7 +756,7 @@ function PortalRequestDialog({ request, onClose }: { request: PortalRequest; onC
         <div className="dialog-heading"><div><p className="eyebrow">{request.reference}</p><h3>{request.title}</h3></div><button type="button" onClick={onClose}>×</button></div>
         <div className="detail-status">
           {['Submitted', 'Triaged', 'Assigned', 'Working', 'Completed'].map((label, index) => (
-            <div className={index <= currentStep ? 'complete' : ''} key={label}><span>{index + 1}</span><small>{label}</small></div>
+            <div className={index <= visibleStep ? 'complete' : ''} key={label}><span>{index + 1}</span><small>{label}</small></div>
           ))}
         </div>
         <dl className="detail-grid">
@@ -426,6 +766,9 @@ function PortalRequestDialog({ request, onClose }: { request: PortalRequest; onC
           <div><dt>Technician</dt><dd>{request.assignedTechnician ?? 'Awaiting assignment'}</dd></div>
         </dl>
         <div className="detail-description"><dt>Description</dt><dd>{request.description}</dd></div>
+        {request.resolutionSummary && <div className="detail-description"><dt>Resolution</dt><dd>{request.resolutionSummary}</dd></div>}
+        <ActivityTimeline activities={activities} />
+        {activityError && <p className="form-error">{activityError}</p>}
         <div className="dialog-actions"><button type="button" className="secondary-button" onClick={() => window.print()}>Print report</button><button type="button" className="primary-button" onClick={onClose}>Done</button></div>
       </article>
     </div>
@@ -445,6 +788,7 @@ function Workspace({ user, token, workspaces, onSessionChanged, onOrganizationCh
   const [requests, setRequests] = useState<ServiceRequest[]>([])
   const [customers, setCustomers] = useState<Customer[]>([])
   const [technicians, setTechnicians] = useState<Technician[]>([])
+  const [selectedRequest, setSelectedRequest] = useState<ServiceRequest | null>(null)
   const [showCreate, setShowCreate] = useState(false)
   const [notice, setNotice] = useState('')
   const [workspaceError, setWorkspaceError] = useState('')
@@ -453,16 +797,27 @@ function Workspace({ user, token, workspaces, onSessionChanged, onOrganizationCh
 
   const refresh = useCallback(async () => {
     const requestHeaders = { Authorization: `Bearer ${token}`, 'Content-Type': 'application/json' }
-    const [dashboardResponse, requestResponse, customerResponse, technicianResponse] = await Promise.all([
-      fetch(`${apiUrl}/api/dashboard`, { headers: requestHeaders }),
-      fetch(`${apiUrl}/api/requests`, { headers: requestHeaders }),
-      fetch(`${apiUrl}/api/customers`, { headers: requestHeaders }),
-      fetch(`${apiUrl}/api/technicians`, { headers: requestHeaders }),
-    ])
-    if (dashboardResponse.ok) setDashboard(await dashboardResponse.json())
-    if (requestResponse.ok) setRequests(await requestResponse.json())
-    if (customerResponse.ok) setCustomers(await customerResponse.json())
-    if (technicianResponse.ok) setTechnicians(await technicianResponse.json())
+    try {
+      const [dashboardResponse, requestResponse, customerResponse, technicianResponse] = await Promise.all([
+        fetch(`${apiUrl}/api/dashboard`, { headers: requestHeaders }),
+        fetch(`${apiUrl}/api/requests`, { headers: requestHeaders }),
+        fetch(`${apiUrl}/api/customers`, { headers: requestHeaders }),
+        fetch(`${apiUrl}/api/technicians`, { headers: requestHeaders }),
+      ])
+      const failedResponse = [dashboardResponse, requestResponse, customerResponse, technicianResponse]
+        .find((response) => !response.ok)
+      if (failedResponse)
+        throw new Error(`Could not load workspace modules (HTTP ${failedResponse.status}).`)
+      setDashboard(await dashboardResponse.json())
+      setRequests(await requestResponse.json())
+      setCustomers(await customerResponse.json())
+      setTechnicians(await technicianResponse.json())
+      setWorkspaceError('')
+    } catch (reason) {
+      setWorkspaceError(reason instanceof TypeError
+        ? 'Cannot reach the FixPilot API. Start the app services with "docker compose up --build".'
+        : reason instanceof Error ? reason.message : 'Could not load workspace modules.')
+    }
   }, [token])
 
   useEffect(() => { void refresh() }, [refresh])
@@ -499,17 +854,25 @@ function Workspace({ user, token, workspaces, onSessionChanged, onOrganizationCh
   }
 
   async function assignRequest(requestId: string, technicianId: string) {
-    await fetch(`${apiUrl}/api/requests/${requestId}/assign`, {
+    const response = await fetch(`${apiUrl}/api/requests/${requestId}/assign`, {
       method: 'PATCH', headers, body: JSON.stringify({ technicianId }),
     })
+    if (!response.ok) {
+      const result = await response.json().catch(() => null)
+      throw new Error(result?.message ?? 'Could not assign technician.')
+    }
     setNotice('Technician assigned')
     await refresh()
   }
 
   async function updateStatus(requestId: string, status: string) {
-    await fetch(`${apiUrl}/api/requests/${requestId}/status`, {
+    const response = await fetch(`${apiUrl}/api/requests/${requestId}/status`, {
       method: 'PATCH', headers, body: JSON.stringify({ status }),
     })
+    if (!response.ok) {
+      const result = await response.json().catch(() => null)
+      throw new Error(result?.message ?? 'Could not update request status.')
+    }
     setNotice(`Request moved to ${status}`)
     await refresh()
   }
@@ -525,11 +888,11 @@ function Workspace({ user, token, workspaces, onSessionChanged, onOrganizationCh
             </option>)}
           </select>
         </label>}
-        {workspaceError && <p className="workspace-error">{workspaceError}</p>}
-        <nav>
+        {workspaceError && <p className="workspace-error" role="alert">{workspaceError}</p>}
+        <nav aria-label="Workspace">
           {['Overview', 'Service Requests', 'Customers', 'Technicians', ...(user.role === 'Admin' || user.role === 'Owner' ? ['Organization'] : [])].map((item) =>
-            <button className={page === item ? 'active' : ''} key={item} onClick={() => setPage(item)}>
-              <span>{item === 'Overview' ? '◫' : item === 'Service Requests' ? '▤' : item === 'Customers' ? '♙' : item === 'Organization' ? '⚙' : '◆'}</span>{item}
+            <button type="button" className={page === item ? 'active' : ''} aria-pressed={page === item} key={item} onClick={() => setPage(item)}>
+              <span aria-hidden="true">{item === 'Overview' ? 'OV' : item === 'Service Requests' ? 'SR' : item === 'Customers' ? 'CU' : item === 'Organization' ? 'OR' : 'TE'}</span>{item}
             </button>
           )}
         </nav>
@@ -549,13 +912,30 @@ function Workspace({ user, token, workspaces, onSessionChanged, onOrganizationCh
         {notice && <div className="notice" onClick={() => setNotice('')}>{notice}<span>×</span></div>}
 
         {page === 'Overview' && <Overview dashboard={dashboard} requests={requests} />}
-        {page === 'Service Requests' && <RequestTable requests={requests} technicians={technicians} onAssign={assignRequest} onStatus={updateStatus} />}
+        {page === 'Service Requests' && <RequestTable
+          requests={requests}
+          technicians={technicians}
+          onAssign={(requestId, technicianId) => void assignRequest(requestId, technicianId)
+            .catch((reason: unknown) => setWorkspaceError(reason instanceof Error ? reason.message : 'Could not assign technician.'))}
+          onStatus={(requestId, status) => void updateStatus(requestId, status)
+            .catch((reason: unknown) => setWorkspaceError(reason instanceof Error ? reason.message : 'Could not update request status.'))}
+          onSelect={setSelectedRequest}
+        />}
         {page === 'Customers' && <CustomerTable customers={customers} />}
         {page === 'Technicians' && <TechnicianTable technicians={technicians} />}
         {page === 'Organization' && <OrganizationAdmin key={user.organizationId} token={token} onProfileChanged={onOrganizationChanged} />}
       </main>
 
       {showCreate && <CreateRequestDialog customers={customers} onClose={() => setShowCreate(false)} onCreate={createRequest} />}
+      {selectedRequest && <RequestReviewDialog
+        request={selectedRequest}
+        token={token}
+        onClose={() => setSelectedRequest(null)}
+        onUpdated={async () => {
+          setSelectedRequest(null)
+          await refresh()
+        }}
+      />}
     </div>
   )
 }
@@ -590,11 +970,12 @@ function Overview({ dashboard, requests }: { dashboard: Dashboard | null; reques
   )
 }
 
-function RequestTable({ requests, technicians, onAssign, onStatus, compact = false }: {
+function RequestTable({ requests, technicians, onAssign, onStatus, onSelect, compact = false }: {
   requests: ServiceRequest[]
   technicians: Technician[]
   onAssign?: (requestId: string, technicianId: string) => void
   onStatus?: (requestId: string, status: string) => void
+  onSelect?: (request: ServiceRequest) => void
   compact?: boolean
 }) {
   if (!requests.length) return <div className="empty-state"><strong>No service requests yet</strong><span>Create the first one to start the workflow.</span></div>
@@ -604,15 +985,28 @@ function RequestTable({ requests, technicians, onAssign, onStatus, compact = fal
         <thead><tr><th>Request</th><th>Customer</th><th>Priority</th><th>Status</th>{!compact && <th>Technician</th>}</tr></thead>
         <tbody>{requests.map((request) => (
           <tr key={request.id}>
-            <td><strong>{request.title}</strong><small>{request.reference} · {request.category}</small></td>
+            <td>
+              {onSelect
+                ? <button className="request-open-button" onClick={() => onSelect(request)}>{request.title}</button>
+                : <strong>{request.title}</strong>}
+              <small>{request.reference} · {request.category}</small>
+            </td>
             <td>{request.customer?.name ?? '—'}</td>
             <td><span className={`badge priority-${request.priority.toLowerCase()}`}>{request.priority}</span></td>
-            <td>{onStatus
-              ? <select className="inline-select" value={request.status} onChange={(event) => onStatus(request.id, event.target.value)}>
-                  {['New','Triaged','Assigned','InProgress','OnHold','Completed','Cancelled'].map((status) => <option key={status}>{status}</option>)}
-                </select>
-              : <span className="status-text">{request.status}</span>}</td>
+            <td>
+              <span className="status-text">{formatStatus(request.status)}</span>
+              {request.status === 'CompletionSubmitted' && onSelect &&
+                <button className="review-button" onClick={() => onSelect(request)}>Review work</button>}
+              {onStatus && managerStatusChoices(request.status).length > 0 &&
+                <select className="inline-select" value={request.status}
+                  aria-label={`Update status for ${request.reference}`}
+                  onChange={(event) => onStatus(request.id, event.target.value)}>
+                  {[request.status, ...managerStatusChoices(request.status)].map((status) =>
+                    <option key={status} value={status}>{formatStatus(status)}</option>)}
+                </select>}
+            </td>
             {!compact && <td>{onAssign
+              && ['New', 'Triaged', 'Assigned'].includes(request.status)
               ? <select className="inline-select" value={request.assignedTechnician?.id ?? ''} onChange={(event) => event.target.value && onAssign(request.id, event.target.value)}>
                   <option value="">Assign technician</option>
                   {technicians.map((technician) => <option value={technician.id} key={technician.id}>{technician.name}</option>)}
@@ -621,6 +1015,108 @@ function RequestTable({ requests, technicians, onAssign, onStatus, compact = fal
           </tr>
         ))}</tbody>
       </table>
+    </div>
+  )
+}
+
+function managerStatusChoices(status: string) {
+  if (status === 'New')
+    return ['Triaged', 'Cancelled']
+  if (['Triaged', 'Assigned', 'InProgress', 'OnHold', 'CompletionSubmitted'].includes(status))
+    return ['Cancelled']
+  return []
+}
+
+function RequestReviewDialog({ request, token, onClose, onUpdated }: {
+  request: ServiceRequest
+  token: string
+  onClose: () => void
+  onUpdated: () => Promise<void>
+}) {
+  const [activities, setActivities] = useState<RequestActivity[]>([])
+  const [customerSummary, setCustomerSummary] = useState(request.resolutionSummary ?? '')
+  const [reworkReason, setReworkReason] = useState('')
+  const [error, setError] = useState('')
+  const [saving, setSaving] = useState(false)
+
+  useEffect(() => {
+    let active = true
+    fetch(`${apiUrl}/api/requests/${request.id}/activity`, {
+      headers: { Authorization: `Bearer ${token}` },
+    })
+      .then(async (response) => {
+        if (!response.ok)
+          throw new Error('Could not load request history.')
+        return response.json() as Promise<RequestActivity[]>
+      })
+      .then((items) => { if (active) setActivities(items) })
+      .catch((reason: unknown) => {
+        if (active)
+          setError(reason instanceof Error ? reason.message : 'Could not load request history.')
+      })
+    return () => { active = false }
+  }, [request.id, token])
+
+  async function review(path: string, body: object) {
+    setSaving(true)
+    setError('')
+    try {
+      const response = await fetch(`${apiUrl}/api/requests/${request.id}/${path}`, {
+        method: path === 'close' ? 'PATCH' : 'POST',
+        headers: { Authorization: `Bearer ${token}`, 'Content-Type': 'application/json' },
+        body: JSON.stringify(body),
+      })
+      const result = await response.json().catch(() => null)
+      if (!response.ok)
+        throw new Error(result?.message ?? 'Could not update this request.')
+      await onUpdated()
+    } catch (reason) {
+      setError(reason instanceof Error ? reason.message : 'Could not update this request.')
+    } finally {
+      setSaving(false)
+    }
+  }
+
+  return (
+    <div className="dialog-backdrop" onMouseDown={onClose}>
+      <article className="dialog request-review-dialog" onMouseDown={(event) => event.stopPropagation()}>
+        <div className="dialog-heading">
+          <div><p className="eyebrow">{request.reference} · {formatStatus(request.status)}</p><h3>{request.title}</h3></div>
+          <button type="button" onClick={onClose}>×</button>
+        </div>
+        <dl className="detail-grid">
+          <div><dt>Customer</dt><dd>{request.customer?.name ?? '—'}</dd></div>
+          <div><dt>Technician</dt><dd>{request.assignedTechnician?.name ?? 'Unassigned'}</dd></div>
+          <div><dt>Priority</dt><dd>{request.priority}</dd></div>
+          <div><dt>Category</dt><dd>{request.category}</dd></div>
+        </dl>
+        <div className="detail-description"><dt>Issue</dt><dd>{request.description}</dd></div>
+        <ActivityTimeline activities={activities} showVisibility />
+        {request.status === 'CompletionSubmitted' && <>
+          <form className="workflow-form" onSubmit={(event) => {
+            event.preventDefault()
+            void review('close', { customerSummary })
+          }}>
+            <h4>Approve and close</h4>
+            <label>Customer-facing resolution summary
+              <textarea value={customerSummary} onChange={(event) => setCustomerSummary(event.target.value)} required minLength={2} maxLength={2000} />
+            </label>
+            <button className="primary-button" disabled={saving}>{saving ? 'Saving...' : 'Approve and close request'}</button>
+          </form>
+          <form className="workflow-form" onSubmit={(event) => {
+            event.preventDefault()
+            void review('request-rework', { reason: reworkReason })
+          }}>
+            <h4>Return for additional work</h4>
+            <label>Internal reason<textarea value={reworkReason} onChange={(event) => setReworkReason(event.target.value)} required minLength={2} maxLength={1000} /></label>
+            <button className="secondary-button" disabled={saving}>{saving ? 'Saving...' : 'Return to technician'}</button>
+          </form>
+        </>}
+        {request.status === 'Completed' && request.resolutionSummary &&
+          <div className="detail-description"><dt>Approved resolution</dt><dd>{request.resolutionSummary}</dd></div>}
+        {error && <p className="form-error">{error}</p>}
+        <div className="dialog-actions"><button type="button" className="secondary-button" onClick={onClose}>Close</button></div>
+      </article>
     </div>
   )
 }

@@ -25,7 +25,9 @@ public sealed class DashboardController(FixPilotDbContext db) : ControllerBase
         return Ok(new DashboardDto(
             requests.Count,
             requests.Count(item => item.Status is RequestStatus.New or RequestStatus.Triaged),
-            requests.Count(item => item.Status is RequestStatus.Assigned or RequestStatus.InProgress),
+            requests.Count(item => item.Status is RequestStatus.Assigned or
+                RequestStatus.InProgress or RequestStatus.OnHold or
+                RequestStatus.CompletionSubmitted),
             requests.Count(item => item.Status == RequestStatus.Completed),
             requests.Count(item => item.Priority == RequestPriority.Critical),
             await db.Technicians.CountAsync(item =>

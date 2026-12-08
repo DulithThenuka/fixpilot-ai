@@ -11,6 +11,7 @@ public sealed class FixPilotDbContext(DbContextOptions<FixPilotDbContext> option
     public DbSet<Customer> Customers => Set<Customer>();
     public DbSet<Technician> Technicians => Set<Technician>();
     public DbSet<ServiceRequest> ServiceRequests => Set<ServiceRequest>();
+    public DbSet<RequestActivity> RequestActivities => Set<RequestActivity>();
     public DbSet<OrganizationMembership> OrganizationMemberships => Set<OrganizationMembership>();
     public DbSet<OrganizationInvitation> OrganizationInvitations => Set<OrganizationInvitation>();
     public DbSet<Branch> Branches => Set<Branch>();
@@ -173,6 +174,7 @@ public sealed class FixPilotDbContext(DbContextOptions<FixPilotDbContext> option
             entity.Property(item => item.Title).HasMaxLength(300).IsRequired();
             entity.Property(item => item.Description).IsRequired();
             entity.Property(item => item.Category).HasMaxLength(100).IsRequired();
+            entity.Property(item => item.ResolutionSummary).HasMaxLength(2000);
             entity.HasIndex(item => new { item.OrganizationId, item.Reference }).IsUnique();
             entity.HasOne(item => item.Customer)
                 .WithMany()
@@ -182,6 +184,23 @@ public sealed class FixPilotDbContext(DbContextOptions<FixPilotDbContext> option
                 .WithMany()
                 .HasForeignKey(item => item.AssignedTechnicianId)
                 .OnDelete(DeleteBehavior.SetNull);
+        });
+        modelBuilder.Entity<RequestActivity>(entity =>
+        {
+            entity.ToTable("request_activities");
+            entity.HasKey(item => item.Id);
+            entity.Property(item => item.ActorName).HasMaxLength(200).IsRequired();
+            entity.Property(item => item.ActorRole).HasMaxLength(40).IsRequired();
+            entity.Property(item => item.Message).HasMaxLength(2000).IsRequired();
+            entity.HasIndex(item => new { item.ServiceRequestId, item.CreatedAt });
+            entity.HasOne(item => item.Organization)
+                .WithMany()
+                .HasForeignKey(item => item.OrganizationId)
+                .OnDelete(DeleteBehavior.Cascade);
+            entity.HasOne(item => item.ServiceRequest)
+                .WithMany()
+                .HasForeignKey(item => item.ServiceRequestId)
+                .OnDelete(DeleteBehavior.Cascade);
         });
     }
 
