@@ -119,6 +119,17 @@ Customer demo account:
 - Email: `facilities@harborview.com`
 - Password: `demo123`
 
+## Module 3 — customer relationship management
+
+- Searchable, filterable, paged customer directory and customer profile management
+- Customer types, lifecycle statuses, preferred contact details, and duplicate review
+- Multiple customer contacts and service sites, with customer-site-linked service requests
+- Customer service history, communications log, private/customer-visible notes, and tags
+- Complaint registration, status history, investigation, resolution, and feedback reporting
+- Explicit customer-portal memberships with tenant- and customer-scoped access
+- CSV customer import preview, row validation, import history, and filtered export
+- Additive PostgreSQL schema initialization for existing Module 2 databases
+
 ## Module 1 status and remaining work
 
 Module 1 API and frontend flows are implemented and have been exercised against the

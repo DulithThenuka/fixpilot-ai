@@ -151,6 +151,12 @@ approval or rework, customer-scoped activity history, and approved resolution su
 customer-to-technician-to-manager flow has been exercised against Docker Compose. Activity history
 starts when Module 2 is deployed; older requests are not backfilled with fabricated events.
 
+Module 3 adds a tenant-scoped CRM directory and customer profiles, including customer types and
+statuses, duplicate review, contacts, sites, linked service history, communications, visibility-
+controlled notes, complaints and status history, feedback reporting, customer tags, explicit
+portal memberships, and previewable CSV import/export. Customer sites can be associated with
+service requests. The schema initializer is additive for existing databases.
+
 The application is **not yet production-ready**. Remaining gaps include:
 
 - Schema changes currently use `EnsureCreated` plus an idempotent PostgreSQL initializer; versioned
