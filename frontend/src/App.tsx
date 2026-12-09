@@ -1,6 +1,7 @@
 import { useCallback, useEffect, useState } from 'react'
 import type { FormEvent } from 'react'
 import { OrganizationAdmin } from './OrganizationAdmin'
+import { CustomerCrm } from './CustomerCrm'
 import './App.css'
 
 type AuthUser = {
@@ -39,10 +40,12 @@ type Dashboard = {
 type Customer = {
   id: string
   name: string
-  email: string
-  phone: string
+  email: string | null
+  phone: string | null
   address: string
 }
+
+type CustomerPage = { items: Customer[] }
 
 type Technician = {
   id: string
@@ -810,7 +813,8 @@ function Workspace({ user, token, workspaces, onSessionChanged, onOrganizationCh
         throw new Error(`Could not load workspace modules (HTTP ${failedResponse.status}).`)
       setDashboard(await dashboardResponse.json())
       setRequests(await requestResponse.json())
-      setCustomers(await customerResponse.json())
+      const customerPage = await customerResponse.json() as CustomerPage
+      setCustomers(customerPage.items)
       setTechnicians(await technicianResponse.json())
       setWorkspaceError('')
     } catch (reason) {
@@ -921,7 +925,7 @@ function Workspace({ user, token, workspaces, onSessionChanged, onOrganizationCh
             .catch((reason: unknown) => setWorkspaceError(reason instanceof Error ? reason.message : 'Could not update request status.'))}
           onSelect={setSelectedRequest}
         />}
-        {page === 'Customers' && <CustomerTable customers={customers} />}
+        {page === 'Customers' && <CustomerCrm token={token} onChanged={refresh} />}
         {page === 'Technicians' && <TechnicianTable technicians={technicians} />}
         {page === 'Organization' && <OrganizationAdmin key={user.organizationId} token={token} onProfileChanged={onOrganizationChanged} />}
       </main>
