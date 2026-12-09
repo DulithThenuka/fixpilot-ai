@@ -149,3 +149,33 @@ public sealed class ServiceRequestWorkflowTests
                 1441));
     }
 }
+
+public sealed class CustomerComplaintWorkflowTests
+{
+    [Fact]
+    public void ComplaintRequiresResolutionBeforeItCanBeResolved()
+    {
+        var complaint = new FixPilot.Domain.CustomerComplaint();
+        complaint.ChangeStatus(FixPilot.Domain.CustomerComplaintStatus.Open, null);
+        complaint.ChangeStatus(
+            FixPilot.Domain.CustomerComplaintStatus.UnderInvestigation, null);
+
+        Assert.Throws<ArgumentException>(() =>
+            complaint.ChangeStatus(FixPilot.Domain.CustomerComplaintStatus.Resolved, null));
+
+        complaint.ChangeStatus(
+            FixPilot.Domain.CustomerComplaintStatus.Resolved, "Replaced the faulty unit.");
+        Assert.Equal("Replaced the faulty unit.", complaint.Resolution);
+    }
+
+    [Fact]
+    public void ComplaintCannotSkipInvestigationOrReopenFromSubmitted()
+    {
+        var complaint = new FixPilot.Domain.CustomerComplaint();
+
+        Assert.Throws<InvalidOperationException>(() =>
+            complaint.ChangeStatus(FixPilot.Domain.CustomerComplaintStatus.Resolved, "Done"));
+        Assert.Throws<InvalidOperationException>(() =>
+            complaint.ChangeStatus(FixPilot.Domain.CustomerComplaintStatus.Reopened, null));
+    }
+}

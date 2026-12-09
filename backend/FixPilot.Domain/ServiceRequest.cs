@@ -27,6 +27,7 @@ public sealed class ServiceRequest
     public Organization? Organization { get; set; }
     public Guid CustomerId { get; set; }
     public Customer? Customer { get; set; }
+    public Guid? CustomerSiteId { get; set; }
     public Guid? AssignedTechnicianId { get; set; }
     public Technician? AssignedTechnician { get; set; }
     public string Reference { get; set; } = string.Empty;

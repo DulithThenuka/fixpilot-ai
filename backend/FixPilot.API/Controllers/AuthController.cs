@@ -199,6 +199,8 @@ public sealed class AuthController(
 
             var harbor = new Customer { OrganizationId = organization.Id, Name = "Harbor View Offices", Email = "facilities@harborview.com", Phone = "+1 555 0142", Address = "240 Harbor Avenue" };
             var metro = new Customer { OrganizationId = organization.Id, Name = "Metro Data Center", Email = "ops@metrodc.com", Phone = "+1 555 0188", Address = "18 Enterprise Way" };
+            harbor.Reference = CustomerApi.NewReference();
+            metro.Reference = CustomerApi.NewReference();
             db.Customers.AddRange(harbor, metro);
             db.Users.Add(new User
             {
@@ -248,6 +250,23 @@ public sealed class AuthController(
                     member.Id, organization.Id, member.Role));
             }
         }
+
+        var demoCustomer = await db.Customers.FirstOrDefaultAsync(item =>
+            item.OrganizationId == organization.Id &&
+            item.Email == "facilities@harborview.com");
+        var demoCustomerUser = await db.Users.FirstOrDefaultAsync(item =>
+            item.OrganizationId == organization.Id &&
+            item.Email == "facilities@harborview.com" &&
+            item.Role == UserRole.Customer);
+        if (demoCustomer is not null && demoCustomerUser is not null &&
+            !await db.CustomerPortalMemberships.AnyAsync(item =>
+                item.OrganizationId == organization.Id && item.UserId == demoCustomerUser.Id))
+            db.CustomerPortalMemberships.Add(new CustomerPortalMembership
+            {
+                OrganizationId = organization.Id,
+                CustomerId = demoCustomer.Id,
+                UserId = demoCustomerUser.Id
+            });
 
         if (!await db.Branches.AnyAsync(item => item.OrganizationId == organization.Id))
             db.Branches.Add(new Branch(organization.Id, "Main Office", "HQ", "", ""));
