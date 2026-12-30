@@ -8,6 +8,7 @@ using FixPilot.Infrastructure;
 using Microsoft.AspNetCore.Authorization;
 using Microsoft.AspNetCore.Identity;
 using Microsoft.AspNetCore.Mvc;
+using Microsoft.AspNetCore.RateLimiting;
 using Microsoft.EntityFrameworkCore;
 
 namespace FixPilot.API.Controllers;
@@ -17,31 +18,99 @@ namespace FixPilot.API.Controllers;
 public sealed class AuthController(
     FixPilotDbContext db,
     IPasswordHasher<User> passwordHasher,
-    JwtTokenService tokenService,
+    AuthSessionService sessionService,
+    MfaTotpService mfaService,
     ILogger<AuthController> logger) : ControllerBase
 {
     [HttpPost("login")]
+    [EnableRateLimiting("auth")]
     public async Task<ActionResult<AuthResponse>> Login(LoginRequest request)
     {
         await EnsureDemoData();
         var email = request.Email.Trim().ToLowerInvariant();
         var user = await db.Users.FirstOrDefaultAsync(item => item.Email == email);
         if (user is null)
+        {
+            db.LoginSecurityEvents.Add(AuthSessionService.CreateEvent(
+                null, null, email, HttpContext, LoginSecurityEventType.LoginFailed,
+                "Authentication failed."));
+            await db.SaveChangesAsync();
             return Unauthorized(new { message = "Invalid email or password." });
+        }
+
+        var now = DateTimeOffset.UtcNow;
+        if (!user.IsActive ||
+            (user.LockoutEndsAt is { } lockoutEnd && lockoutEnd > now))
+        {
+            db.LoginSecurityEvents.Add(AuthSessionService.CreateEvent(
+                user.Id, user.OrganizationId, email, HttpContext,
+                LoginSecurityEventType.LoginBlocked,
+                user.IsActive ? "Account temporarily locked." : "Account is inactive."));
+            await db.SaveChangesAsync();
+            return Unauthorized(new { message = "Invalid email or password." });
+        }
 
         var verification = passwordHasher.VerifyHashedPassword(
             user, user.PasswordHash, request.Password);
         var legacyHash = IsLegacyHashValid(user.PasswordHash, request.Password);
         if (verification == PasswordVerificationResult.Failed && !legacyHash)
-            return Unauthorized(new { message = "Invalid email or password." });
+            return await RecordFailedLogin(user, email);
 
         if (legacyHash || verification == PasswordVerificationResult.SuccessRehashNeeded)
-        {
             user.PasswordHash = passwordHasher.HashPassword(user, request.Password);
+
+        if (user.EmailVerifiedAt is null)
+        {
+            db.LoginSecurityEvents.Add(AuthSessionService.CreateEvent(
+                user.Id, user.OrganizationId, email, HttpContext,
+                LoginSecurityEventType.LoginBlocked, "Email verification is required."));
             await db.SaveChangesAsync();
+            return StatusCode(StatusCodes.Status403Forbidden, new
+            {
+                code = "email_verification_required",
+                message = "Verify your email address before signing in."
+            });
         }
 
-        return await CreateSession(user, request.OrganizationId);
+        if (user.IsMfaEnabled && string.IsNullOrWhiteSpace(request.MfaCode))
+            return Unauthorized(new
+            {
+                code = "mfa_required",
+                message = "Enter your authenticator code."
+            });
+        if (user.IsMfaEnabled &&
+            (user.MfaSecretProtected is null ||
+                !mfaService.Verify(user.MfaSecretProtected, request.MfaCode!, now)))
+        {
+            await RecordFailedLogin(user, email);
+            return Unauthorized(new
+            {
+                code = "mfa_required",
+                message = "Enter a valid authenticator code."
+            });
+        }
+
+        user.FailedLoginAttempts = 0;
+        user.LockoutEndsAt = null;
+        var result = await CreateSession(user, request.OrganizationId);
+        if (result.Result is OkObjectResult)
+        {
+            var ipAddress = HttpContext.Connection.RemoteIpAddress?.ToString() ?? "";
+            var knownIp = await db.LoginSecurityEvents.AnyAsync(item =>
+                item.Email == email &&
+                item.IpAddress == ipAddress &&
+                item.Type == LoginSecurityEventType.LoginSucceeded);
+            db.LoginSecurityEvents.Add(AuthSessionService.CreateEvent(
+                user.Id, user.OrganizationId, email, HttpContext,
+                LoginSecurityEventType.LoginSucceeded, "Sign-in completed."));
+            if (!knownIp)
+                db.LoginSecurityEvents.Add(AuthSessionService.CreateEvent(
+                    user.Id, user.OrganizationId, email, HttpContext,
+                    LoginSecurityEventType.SuspiciousLogin,
+                    "First successful sign-in from this network address."));
+            await db.SaveChangesAsync();
+        }
+        return result;
     }
 
     [Authorize]
@@ -57,10 +126,23 @@ public sealed class AuthController(
         if (user is null)
             return Unauthorized();
 
-        return await CreateSession(user, request.OrganizationId);
+        var oldSessionId = Guid.TryParse(User.FindFirst("sid")?.Value, out var currentSessionId)
+            ? currentSessionId
+            : (Guid?)null;
+        var result = await CreateSession(user, request.OrganizationId);
+        if (result.Result is OkObjectResult && oldSessionId is not null)
+        {
+            var oldSession = await db.AuthSessions.SingleOrDefaultAsync(item =>
+                item.Id == oldSessionId && item.UserId == user.Id);
+            if (oldSession is not null)
+                await sessionService.RevokeSessionAsync(oldSession, "workspace-switched");
+            await db.SaveChangesAsync();
+        }
+        return result;
     }
 
     [AllowAnonymous]
+    [EnableRateLimiting("auth")]
     [HttpPost("accept-invitation")]
     public async Task<ActionResult<AuthResponse>> AcceptInvitation(AcceptInvitationRequest request)
     {
@@ -89,6 +171,7 @@ public sealed class AuthController(
                 PasswordHash = passwordHasher.HashPassword(new User(), request.Password),
                 Role = invitation.Role
             };
+            user.EmailVerifiedAt = DateTimeOffset.UtcNow;
             db.Users.Add(user);
         }
         else
@@ -100,6 +183,7 @@ public sealed class AuthController(
                 return Unauthorized(new { message = "Use the password for your existing account." });
             if (legacyHash || verification == PasswordVerificationResult.SuccessRehashNeeded)
                 user.PasswordHash = passwordHasher.HashPassword(user, request.Password);
+            user.EmailVerifiedAt ??= DateTimeOffset.UtcNow;
         }
 
         var membership = await db.OrganizationMemberships
@@ -121,6 +205,7 @@ public sealed class AuthController(
             if (membership.Role == UserRole.Owner)
                 return Conflict(new { message = "An owner membership cannot be replaced by an invitation." });
             membership.Update(invitation.Role, MembershipStatus.Active, isAllBranches);
+            membership.SetCustomRole(null);
             db.BranchAccess.RemoveRange(membership.BranchAccess);
         }
 
@@ -157,8 +242,10 @@ public sealed class AuthController(
     {
         var memberships = await db.OrganizationMemberships.AsNoTracking()
             .Include(item => item.Organization)
+            .Include(item => item.CustomRole)
             .Where(item => item.UserId == user.Id &&
                 item.Status == MembershipStatus.Active &&
+                (item.CustomRole == null || item.CustomRole.IsActive) &&
                 item.Organization != null &&
                 item.Organization.Status == OrganizationStatus.Active)
             .OrderBy(item => item.Organization!.Name)
@@ -178,7 +265,37 @@ public sealed class AuthController(
             item.Organization.Slug,
             item.Role.ToString())).ToArray();
 
-        return Ok(tokenService.Create(user, selected, selected.Organization, workspaces));
+        return Ok(await sessionService.IssueAsync(
+            user, selected, selected.Organization, HttpContext, workspaces));
+    }
+
+    private async Task<ActionResult<AuthResponse>> RecordFailedLogin(User user, string email)
+    {
+        user.FailedLoginAttempts++;
+        if (user.FailedLoginAttempts >= 5)
+        {
+            user.LockoutEndsAt = DateTimeOffset.UtcNow.AddMinutes(15);
+            user.FailedLoginAttempts = 0;
+        }
+
+        var sourceIp = HttpContext.Connection.RemoteIpAddress?.ToString() ?? "";
+        var recentFailures = await db.LoginSecurityEvents.CountAsync(item =>
+            item.IpAddress == sourceIp &&
+            item.CreatedAt >= DateTimeOffset.UtcNow.AddMinutes(-15) &&
+            (item.Type == LoginSecurityEventType.LoginFailed ||
+                item.Type == LoginSecurityEventType.LoginBlocked));
+        var locked = user.LockoutEndsAt is { } lockoutEnd &&
+            lockoutEnd > DateTimeOffset.UtcNow;
+        db.LoginSecurityEvents.Add(AuthSessionService.CreateEvent(
+            user.Id, user.OrganizationId, email, HttpContext,
+            locked || recentFailures >= 10
+                ? LoginSecurityEventType.LoginBlocked
+                : LoginSecurityEventType.LoginFailed,
+            locked || recentFailures >= 10
+                ? "Repeated authentication failures triggered a temporary lockout."
+                : "Authentication failed."));
+        await db.SaveChangesAsync();
+        return Unauthorized(new { message = "Invalid email or password." });
     }
 
     private async Task EnsureDemoData()
@@ -194,13 +311,28 @@ public sealed class AuthController(
                 Name = "Alex Morgan",
                 Email = "admin@fixpilot.ai",
                 PasswordHash = HashLegacyPassword("demo123"),
-                Role = UserRole.Admin
+                Role = UserRole.Admin,
+                EmailVerifiedAt = DateTimeOffset.UtcNow
             });
 
-            var harbor = new Customer { OrganizationId = organization.Id, Name = "Harbor View Offices", Email = "facilities@harborview.com", Phone = "+1 555 0142", Address = "240 Harbor Avenue" };
-            var metro = new Customer { OrganizationId = organization.Id, Name = "Metro Data Center", Email = "ops@metrodc.com", Phone = "+1 555 0188", Address = "18 Enterprise Way" };
-            harbor.Reference = CustomerApi.NewReference();
-            metro.Reference = CustomerApi.NewReference();
+            var harbor = new Customer
+            {
+                OrganizationId = organization.Id,
+                Reference = CustomerApi.NewReference(),
+                Name = "Harbor View Offices",
+                Email = "facilities@harborview.com",
+                Phone = "+1 555 0142",
+                Address = "240 Harbor Avenue"
+            };
+            var metro = new Customer
+            {
+                OrganizationId = organization.Id,
+                Reference = CustomerApi.NewReference(),
+                Name = "Metro Data Center",
+                Email = "ops@metrodc.com",
+                Phone = "+1 555 0188",
+                Address = "18 Enterprise Way"
+            };
             db.Customers.AddRange(harbor, metro);
             db.Users.Add(new User
             {
@@ -208,7 +340,8 @@ public sealed class AuthController(
                 Name = harbor.Name,
                 Email = harbor.Email,
                 PasswordHash = HashLegacyPassword("demo123"),
-                Role = UserRole.Customer
+                Role = UserRole.Customer,
+                EmailVerifiedAt = DateTimeOffset.UtcNow
             });
             var maya = new Technician { OrganizationId = organization.Id, Name = "Maya Chen", Email = "maya@fixpilot.ai", Phone = "+1 555 0101", Skills = "Networking, Security cameras", IsAvailable = true };
             var jordan = new Technician { OrganizationId = organization.Id, Name = "Jordan Brooks", Email = "jordan@fixpilot.ai", Phone = "+1 555 0102", Skills = "HVAC, Electrical", IsAvailable = true };
@@ -223,7 +356,8 @@ public sealed class AuthController(
         {
             var customer = await db.Customers.FirstOrDefaultAsync(item =>
                 item.OrganizationId == organization.Id && item.Email == "facilities@harborview.com");
-            if (customer is not null && !await db.Users.AnyAsync(item =>
+            if (customer is not null && !string.IsNullOrWhiteSpace(customer.Email) &&
+                !await db.Users.AnyAsync(item =>
                 item.OrganizationId == organization.Id && item.Email == customer.Email))
             {
                 db.Users.Add(new User
@@ -232,7 +366,8 @@ public sealed class AuthController(
                     Name = customer.Name,
                     Email = customer.Email,
                     PasswordHash = HashLegacyPassword("demo123"),
-                    Role = UserRole.Customer
+                    Role = UserRole.Customer,
+                    EmailVerifiedAt = DateTimeOffset.UtcNow
                 });
             }
         }
@@ -243,6 +378,8 @@ public sealed class AuthController(
             .ToListAsync();
         foreach (var member in organizationUsers)
         {
+            if (member.Email is "admin@fixpilot.ai" or "facilities@harborview.com")
+                member.EmailVerifiedAt ??= DateTimeOffset.UtcNow;
             if (!await db.OrganizationMemberships.AnyAsync(item =>
                 item.UserId == member.Id && item.OrganizationId == organization.Id))
             {
@@ -307,7 +444,8 @@ public sealed class AuthController(
 public sealed record LoginRequest(
     [param: Required, EmailAddress] string Email,
     [param: Required] string Password,
-    Guid? OrganizationId = null);
+    Guid? OrganizationId = null,
+    string? MfaCode = null);
 
 public sealed record SwitchWorkspaceRequest(Guid OrganizationId);
 

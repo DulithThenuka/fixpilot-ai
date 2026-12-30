@@ -4,13 +4,16 @@ using FixPilot.Infrastructure;
 using Microsoft.AspNetCore.Authorization;
 using Microsoft.AspNetCore.Mvc;
 using Microsoft.EntityFrameworkCore;
+using System.ComponentModel.DataAnnotations;
 
 namespace FixPilot.API.Controllers;
 
 [ApiController]
-[Authorize(Roles = "Admin,Owner,Manager")]
+[Authorize(Policy = "permission:requests.manage")]
 [Route("api/requests")]
-public sealed class ServiceRequestsController(FixPilotDbContext db) : ControllerBase
+public sealed class ServiceRequestsController(
+    FixPilotDbContext db,
+    ServiceRequestManagementService managementService) : ControllerBase
 {
     [HttpGet]
     public async Task<ActionResult<IEnumerable<ServiceRequestDto>>> Get()
@@ -58,6 +61,17 @@ public sealed class ServiceRequestsController(FixPilotDbContext db) : Controller
         var organizationId = GetOrganizationId();
         if (!await db.Customers.AnyAsync(item => item.Id == input.CustomerId && item.OrganizationId == organizationId))
             return BadValidation("The selected customer does not belong to this organization.");
+        if (input.CustomerSiteId is not null &&
+            !await db.CustomerSites.AnyAsync(item =>
+                item.Id == input.CustomerSiteId && item.CustomerId == input.CustomerId &&
+                item.OrganizationId == organizationId && item.IsActive))
+            return BadValidation("The selected site does not belong to this customer.");
+        if (string.IsNullOrWhiteSpace(input.RequestType) ||
+            !IsSupportedRequestType(input.RequestType))
+            return BadValidation("Choose Incident or Service Request.");
+        if (!Enum.TryParse<RequestSource>(input.Source, true, out var source) ||
+            source is not (RequestSource.Employee or RequestSource.Phone or RequestSource.Email))
+            return BadValidation("Choose a supported employee, telephone, or email request source.");
 
         var categories = await db.ServiceCategories.AsNoTracking()
             .Where(item => item.OrganizationId == organizationId && item.IsActive)
@@ -69,15 +83,21 @@ public sealed class ServiceRequestsController(FixPilotDbContext db) : Controller
         {
             OrganizationId = organizationId,
             CustomerId = input.CustomerId,
-            Reference = $"SR-{DateTime.UtcNow:yyMMdd}-{Random.Shared.Next(1000, 9999)}",
+            CustomerSiteId = input.CustomerSiteId,
+            Reference = ServiceRequestManagementService.NewReference(),
             Title = input.Title.Trim(),
             Description = input.Description.Trim(),
+            RequestType = NormalizeRequestType(input.RequestType),
+            Source = source,
             Category = analysis.Category,
             Priority = analysis.Priority,
+            Severity = SeverityFromPriority(analysis.Priority),
             Status = RequestStatus.Triaged,
             AiSummary = analysis.Summary,
-            AiConfidence = analysis.Confidence
+            AiConfidence = analysis.Confidence,
+            ClassificationMethod = "Rules"
         };
+        await managementService.ApplyInitialSlaAsync(request);
         db.ServiceRequests.Add(request);
         db.RequestActivities.Add(RequestActivityFactory.Create(
             User, organizationId, request.Id, RequestActivityType.Submitted,
@@ -99,8 +119,8 @@ public sealed class ServiceRequestsController(FixPilotDbContext db) : Controller
         if (!Enum.TryParse<RequestStatus>(input.Status, true, out var status) ||
             !Enum.IsDefined(status))
             return BadValidation("Invalid request status.");
-        if (status is not (RequestStatus.Triaged or RequestStatus.Cancelled))
-            return BadValidation("Only triage or cancellation can be changed directly.");
+        if (status != RequestStatus.Triaged)
+            return BadValidation("Only triage can be changed directly. Use the cancellation action with a reason.");
 
         var previousStatus = request.Status;
         try
@@ -114,7 +134,7 @@ public sealed class ServiceRequestsController(FixPilotDbContext db) : Controller
 
         db.RequestActivities.Add(RequestActivityFactory.Create(
             User, organizationId, request.Id, RequestActivityType.StatusChanged,
-            status == RequestStatus.Cancelled ? "Request cancelled." : "Request triaged.",
+            "Request triaged.",
             true, fromStatus: previousStatus, toStatus: status));
         await db.SaveChangesAsync();
         return Ok(ToDto(request));
@@ -230,15 +250,45 @@ public sealed class ServiceRequestsController(FixPilotDbContext db) : Controller
 
     private static ServiceRequestDto ToDto(ServiceRequest item) => new(
         item.Id, item.Reference, item.Title, item.Description, item.Category,
+        item.RequestType, item.Source.ToString(), item.Severity.ToString(),
+        item.ClassificationMethod, item.DuplicateOfRequestId,
         item.Status.ToString(), item.Priority.ToString(), item.CreatedAt, item.UpdatedAt,
-        item.AiSummary, item.AiConfidence,
+        item.AiSummary, item.AiConfidence, item.ResponseDueAt, item.ResolutionDueAt,
+        item.FirstRespondedAt, item.ResolvedAt, item.EscalationLevel,
         item.ResolutionSummary,
         item.Customer is null ? null : new CustomerSummary(item.Customer.Id, item.Customer.Name),
         item.AssignedTechnician is null ? null :
-            new TechnicianSummary(item.AssignedTechnician.Id, item.AssignedTechnician.Name));
+            new TechnicianSummary(item.AssignedTechnician.Id, item.AssignedTechnician.Name),
+        item.SlaPausedAt, item.SlaPauseReason, item.SlaPausedMinutes);
+
+    private static bool IsSupportedRequestType(string value) =>
+        value.Equals("Incident", StringComparison.OrdinalIgnoreCase) ||
+        value.Equals("Service Request", StringComparison.OrdinalIgnoreCase) ||
+        value.Equals("ServiceRequest", StringComparison.OrdinalIgnoreCase);
+
+    private static string NormalizeRequestType(string value) =>
+        value.Equals("Incident", StringComparison.OrdinalIgnoreCase)
+            ? "Incident"
+            : "Service Request";
+
+    private static RequestSeverity SeverityFromPriority(RequestPriority priority) =>
+        priority switch
+        {
+            RequestPriority.Low => RequestSeverity.Low,
+            RequestPriority.Medium => RequestSeverity.Moderate,
+            RequestPriority.High => RequestSeverity.High,
+            _ => RequestSeverity.Critical
+        };
+
 }
 
-public sealed record CreateRequestRequest(Guid CustomerId, string Title, string Description);
+public sealed record CreateRequestRequest(
+    Guid CustomerId,
+    [param: Required, StringLength(300, MinimumLength = 3)] string Title,
+    [param: Required, StringLength(8000, MinimumLength = 5)] string Description,
+    Guid? CustomerSiteId = null,
+    string RequestType = "Incident",
+    string Source = "Employee");
 public sealed record UpdateStatusRequest(string Status);
 public sealed record AssignRequest(Guid TechnicianId);
 public sealed record CloseRequestRequest(
@@ -253,6 +303,12 @@ public sealed record CustomerSummary(Guid Id, string Name);
 public sealed record TechnicianSummary(Guid Id, string Name);
 public sealed record ServiceRequestDto(
     Guid Id, string Reference, string Title, string Description, string Category,
+    string RequestType, string Source, string Severity, string ClassificationMethod,
+    Guid? DuplicateOfRequestId,
     string Status, string Priority, DateTimeOffset CreatedAt, DateTimeOffset UpdatedAt,
-    string? AiSummary, double? AiConfidence, string? ResolutionSummary, CustomerSummary? Customer,
-    TechnicianSummary? AssignedTechnician);
+    string? AiSummary, double? AiConfidence, DateTimeOffset? ResponseDueAt,
+    DateTimeOffset? ResolutionDueAt, DateTimeOffset? FirstRespondedAt,
+    DateTimeOffset? ResolvedAt, int EscalationLevel,
+    string? ResolutionSummary, CustomerSummary? Customer,
+    TechnicianSummary? AssignedTechnician,
+    DateTimeOffset? SlaPausedAt, string? SlaPauseReason, int SlaPausedMinutes);

@@ -9,7 +9,7 @@ using Microsoft.EntityFrameworkCore;
 namespace FixPilot.API.Controllers;
 
 [ApiController]
-[Authorize(Roles = "Admin,Owner,Manager,Technician")]
+[Authorize(Policy = "permission:organization.read")]
 [Route("api/branches")]
 public sealed class BranchesController(FixPilotDbContext db) : ControllerBase
 {
@@ -45,6 +45,7 @@ public sealed class BranchesController(FixPilotDbContext db) : ControllerBase
 
     [HttpPost]
     [Authorize(Roles = "Admin,Owner")]
+    [Authorize(Policy = "permission:organization.manage")]
     public async Task<ActionResult<BranchDto>> Create(CreateBranchRequest input)
     {
         if (!TenantClaims.TryGetOrganizationId(User, out var organizationId))
@@ -66,6 +67,7 @@ public sealed class BranchesController(FixPilotDbContext db) : ControllerBase
 
     [HttpPut("{id:guid}")]
     [Authorize(Roles = "Admin,Owner")]
+    [Authorize(Policy = "permission:organization.manage")]
     public async Task<ActionResult<BranchDto>> Update(Guid id, UpdateBranchRequest input)
     {
         if (!TenantClaims.TryGetOrganizationId(User, out var organizationId))
@@ -89,6 +91,7 @@ public sealed class BranchesController(FixPilotDbContext db) : ControllerBase
 
     [HttpDelete("{id:guid}")]
     [Authorize(Roles = "Admin,Owner")]
+    [Authorize(Policy = "permission:organization.manage")]
     public async Task<IActionResult> Deactivate(Guid id)
     {
         if (!TenantClaims.TryGetOrganizationId(User, out var organizationId))

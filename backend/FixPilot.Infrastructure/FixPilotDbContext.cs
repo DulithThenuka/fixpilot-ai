@@ -23,7 +23,17 @@ public sealed class FixPilotDbContext(DbContextOptions<FixPilotDbContext> option
     public DbSet<Technician> Technicians => Set<Technician>();
     public DbSet<ServiceRequest> ServiceRequests => Set<ServiceRequest>();
     public DbSet<RequestActivity> RequestActivities => Set<RequestActivity>();
+    public DbSet<ServiceRequestComment> ServiceRequestComments => Set<ServiceRequestComment>();
+    public DbSet<ServiceRequestAttachment> ServiceRequestAttachments => Set<ServiceRequestAttachment>();
+    public DbSet<ServiceRequestSlaPolicy> ServiceRequestSlaPolicies => Set<ServiceRequestSlaPolicy>();
+    public DbSet<ServiceRequestSlaEvent> ServiceRequestSlaEvents => Set<ServiceRequestSlaEvent>();
+    public DbSet<AuthActionToken> AuthActionTokens => Set<AuthActionToken>();
+    public DbSet<AuthSession> AuthSessions => Set<AuthSession>();
+    public DbSet<AuthRefreshToken> AuthRefreshTokens => Set<AuthRefreshToken>();
+    public DbSet<LoginSecurityEvent> LoginSecurityEvents => Set<LoginSecurityEvent>();
+    public DbSet<OrganizationRolePermission> OrganizationRolePermissions => Set<OrganizationRolePermission>();
     public DbSet<OrganizationMembership> OrganizationMemberships => Set<OrganizationMembership>();
+    public DbSet<OrganizationCustomRole> OrganizationCustomRoles => Set<OrganizationCustomRole>();
     public DbSet<OrganizationInvitation> OrganizationInvitations => Set<OrganizationInvitation>();
     public DbSet<Branch> Branches => Set<Branch>();
     public DbSet<BranchAccess> BranchAccess => Set<BranchAccess>();
@@ -53,8 +63,12 @@ public sealed class FixPilotDbContext(DbContextOptions<FixPilotDbContext> option
             entity.Property(item => item.Name).HasMaxLength(200).IsRequired();
             entity.Property(item => item.Email).HasMaxLength(320).IsRequired();
             entity.Property(item => item.PasswordHash).IsRequired();
+            entity.Property(item => item.IsActive).HasDefaultValue(true);
+            entity.Property(item => item.MfaSecretProtected).HasMaxLength(1000);
+            entity.Property(item => item.PendingMfaSecretProtected).HasMaxLength(1000);
             entity.HasIndex(item => new { item.OrganizationId, item.Email }).IsUnique();
             entity.HasIndex(item => item.Email).IsUnique();
+            entity.HasAlternateKey(item => new { item.Id, item.OrganizationId });
         });
         modelBuilder.Entity<OrganizationMembership>(entity =>
         {
@@ -62,12 +76,28 @@ public sealed class FixPilotDbContext(DbContextOptions<FixPilotDbContext> option
             entity.HasKey(item => item.Id);
             entity.HasIndex(item => new { item.UserId, item.OrganizationId }).IsUnique();
             entity.Property(item => item.IsAllBranches).HasDefaultValue(true);
+            entity.HasOne(item => item.CustomRole)
+                .WithMany()
+                .HasForeignKey(item => new { item.CustomRoleId, item.OrganizationId })
+                .HasPrincipalKey(item => new { item.Id, item.OrganizationId })
+                .OnDelete(DeleteBehavior.Restrict);
             entity.HasOne(item => item.User)
                 .WithMany(item => item.Memberships)
                 .HasForeignKey(item => item.UserId)
                 .OnDelete(DeleteBehavior.Cascade);
             entity.HasOne(item => item.Organization)
                 .WithMany()
+                .HasForeignKey(item => item.OrganizationId)
+                .OnDelete(DeleteBehavior.Cascade);
+        });
+        modelBuilder.Entity<OrganizationCustomRole>(entity =>
+        {
+            entity.ToTable("organization_custom_roles");
+            entity.HasKey(item => item.Id);
+            entity.Property(item => item.Name).HasMaxLength(80).IsRequired();
+            entity.HasIndex(item => new { item.OrganizationId, item.Name }).IsUnique();
+            entity.HasAlternateKey(item => new { item.Id, item.OrganizationId });
+            entity.HasOne<Organization>().WithMany()
                 .HasForeignKey(item => item.OrganizationId)
                 .OnDelete(DeleteBehavior.Cascade);
         });
@@ -344,11 +374,23 @@ public sealed class FixPilotDbContext(DbContextOptions<FixPilotDbContext> option
             entity.Property(item => item.Title).HasMaxLength(300).IsRequired();
             entity.Property(item => item.Description).IsRequired();
             entity.Property(item => item.Category).HasMaxLength(100).IsRequired();
+            entity.Property(item => item.RequestType).HasMaxLength(60).IsRequired();
+            entity.Property(item => item.ClassificationMethod).HasMaxLength(40).IsRequired();
+            entity.Property(item => item.SlaPauseReason).HasMaxLength(500);
+            entity.Property(item => item.CancellationReason).HasMaxLength(1000);
             entity.Property(item => item.ResolutionSummary).HasMaxLength(2000);
             entity.HasIndex(item => new { item.OrganizationId, item.Reference }).IsUnique();
+            entity.HasAlternateKey(item => new { item.Id, item.OrganizationId });
+            entity.HasIndex(item => new { item.OrganizationId, item.Status, item.CreatedAt });
+            entity.HasIndex(item => new { item.OrganizationId, item.Priority, item.ResolutionDueAt });
             entity.HasOne(item => item.Customer)
                 .WithMany()
-                .HasForeignKey(item => item.CustomerId)
+                .HasForeignKey(item => new { item.CustomerId, item.OrganizationId })
+                .HasPrincipalKey(item => new { item.Id, item.OrganizationId })
+                .OnDelete(DeleteBehavior.Restrict);
+            entity.HasOne<CustomerSite>().WithMany()
+                .HasForeignKey(item => new { item.CustomerSiteId, item.CustomerId, item.OrganizationId })
+                .HasPrincipalKey(item => new { item.Id, item.CustomerId, item.OrganizationId })
                 .OnDelete(DeleteBehavior.Restrict);
             entity.HasOne(item => item.AssignedTechnician)
                 .WithMany()
@@ -370,6 +412,108 @@ public sealed class FixPilotDbContext(DbContextOptions<FixPilotDbContext> option
             entity.HasOne(item => item.ServiceRequest)
                 .WithMany()
                 .HasForeignKey(item => item.ServiceRequestId)
+                .OnDelete(DeleteBehavior.Cascade);
+        });
+        modelBuilder.Entity<ServiceRequestComment>(entity =>
+        {
+            entity.ToTable("service_request_comments");
+            entity.HasKey(item => item.Id);
+            entity.Property(item => item.AuthorName).HasMaxLength(200).IsRequired();
+            entity.Property(item => item.AuthorRole).HasMaxLength(40).IsRequired();
+            entity.Property(item => item.Body).HasMaxLength(4000).IsRequired();
+            entity.HasIndex(item => new { item.ServiceRequestId, item.CreatedAt });
+            entity.HasOne<ServiceRequest>().WithMany()
+                .HasForeignKey(item => new { item.ServiceRequestId, item.OrganizationId })
+                .HasPrincipalKey(item => new { item.Id, item.OrganizationId })
+                .OnDelete(DeleteBehavior.Cascade);
+        });
+        modelBuilder.Entity<ServiceRequestAttachment>(entity =>
+        {
+            entity.ToTable("service_request_attachments");
+            entity.HasKey(item => item.Id);
+            entity.Property(item => item.FileName).HasMaxLength(255).IsRequired();
+            entity.Property(item => item.ContentType).HasMaxLength(120).IsRequired();
+            entity.Property(item => item.Content).IsRequired();
+            entity.HasIndex(item => new { item.ServiceRequestId, item.CreatedAt });
+            entity.HasOne<ServiceRequest>().WithMany()
+                .HasForeignKey(item => new { item.ServiceRequestId, item.OrganizationId })
+                .HasPrincipalKey(item => new { item.Id, item.OrganizationId })
+                .OnDelete(DeleteBehavior.Cascade);
+        });
+        modelBuilder.Entity<ServiceRequestSlaPolicy>(entity =>
+        {
+            entity.ToTable("service_request_sla_policies");
+            entity.HasKey(item => item.Id);
+            entity.HasIndex(item => new { item.OrganizationId, item.Priority }).IsUnique();
+            entity.HasOne<Organization>().WithMany()
+                .HasForeignKey(item => item.OrganizationId)
+                .OnDelete(DeleteBehavior.Cascade);
+        });
+        modelBuilder.Entity<ServiceRequestSlaEvent>(entity =>
+        {
+            entity.ToTable("service_request_sla_events");
+            entity.HasKey(item => item.Id);
+            entity.Property(item => item.Type).HasMaxLength(40).IsRequired();
+            entity.Property(item => item.Details).HasMaxLength(1000).IsRequired();
+            entity.HasIndex(item => new { item.ServiceRequestId, item.CreatedAt });
+            entity.HasOne<ServiceRequest>().WithMany()
+                .HasForeignKey(item => new { item.ServiceRequestId, item.OrganizationId })
+                .HasPrincipalKey(item => new { item.Id, item.OrganizationId })
+                .OnDelete(DeleteBehavior.Cascade);
+        });
+        modelBuilder.Entity<AuthActionToken>(entity =>
+        {
+            entity.ToTable("auth_action_tokens");
+            entity.HasKey(item => item.Id);
+            entity.Property(item => item.TokenHash).HasMaxLength(64).IsRequired();
+            entity.HasIndex(item => item.TokenHash).IsUnique();
+            entity.HasIndex(item => new { item.UserId, item.Purpose, item.ExpiresAt });
+            entity.HasOne<User>().WithMany()
+                .HasForeignKey(item => item.UserId)
+                .OnDelete(DeleteBehavior.Cascade);
+        });
+        modelBuilder.Entity<AuthSession>(entity =>
+        {
+            entity.ToTable("auth_sessions");
+            entity.HasKey(item => item.Id);
+            entity.Property(item => item.UserAgent).HasMaxLength(500).IsRequired();
+            entity.Property(item => item.IpAddress).HasMaxLength(80).IsRequired();
+            entity.Property(item => item.RevokeReason).HasMaxLength(100);
+            entity.HasIndex(item => new { item.UserId, item.RevokedAt, item.ExpiresAt });
+            entity.HasOne<OrganizationMembership>().WithMany()
+                .HasForeignKey(item => item.MembershipId)
+                .OnDelete(DeleteBehavior.Cascade);
+        });
+        modelBuilder.Entity<AuthRefreshToken>(entity =>
+        {
+            entity.ToTable("auth_refresh_tokens");
+            entity.HasKey(item => item.Id);
+            entity.Property(item => item.TokenHash).HasMaxLength(64).IsRequired();
+            entity.HasIndex(item => item.TokenHash).IsUnique();
+            entity.HasIndex(item => new { item.SessionId, item.ExpiresAt });
+            entity.HasOne<AuthSession>().WithMany()
+                .HasForeignKey(item => item.SessionId)
+                .OnDelete(DeleteBehavior.Cascade);
+        });
+        modelBuilder.Entity<LoginSecurityEvent>(entity =>
+        {
+            entity.ToTable("login_security_events");
+            entity.HasKey(item => item.Id);
+            entity.Property(item => item.Email).HasMaxLength(320).IsRequired();
+            entity.Property(item => item.IpAddress).HasMaxLength(80).IsRequired();
+            entity.Property(item => item.UserAgent).HasMaxLength(500).IsRequired();
+            entity.Property(item => item.Details).HasMaxLength(1000).IsRequired();
+            entity.HasIndex(item => new { item.Email, item.CreatedAt });
+            entity.HasIndex(item => new { item.IpAddress, item.CreatedAt });
+        });
+        modelBuilder.Entity<OrganizationRolePermission>(entity =>
+        {
+            entity.ToTable("organization_role_permissions");
+            entity.HasKey(item => new { item.OrganizationId, item.Role, item.Permission });
+            entity.Property(item => item.Role).HasMaxLength(40).IsRequired();
+            entity.Property(item => item.Permission).HasMaxLength(100).IsRequired();
+            entity.HasOne<Organization>().WithMany()
+                .HasForeignKey(item => item.OrganizationId)
                 .OnDelete(DeleteBehavior.Cascade);
         });
     }

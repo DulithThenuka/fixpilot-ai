@@ -10,7 +10,7 @@ using Microsoft.EntityFrameworkCore;
 namespace FixPilot.API.Controllers;
 
 [ApiController]
-[Authorize(Roles = "Admin,Owner,Manager,Technician")]
+[Authorize(Policy = "permission:organization.read")]
 [Route("api/organization")]
 public sealed class OrganizationSettingsController(FixPilotDbContext db) : ControllerBase
 {
@@ -31,6 +31,7 @@ public sealed class OrganizationSettingsController(FixPilotDbContext db) : Contr
 
     [HttpPut("business-hours")]
     [Authorize(Roles = "Admin,Owner")]
+    [Authorize(Policy = "permission:organization.manage")]
     public async Task<ActionResult<IEnumerable<BusinessHourDto>>> UpdateBusinessHours(
         [FromBody] List<BusinessHourInput> input)
     {
@@ -82,6 +83,7 @@ public sealed class OrganizationSettingsController(FixPilotDbContext db) : Contr
 
     [HttpPost("holidays")]
     [Authorize(Roles = "Admin,Owner")]
+    [Authorize(Policy = "permission:organization.manage")]
     public async Task<ActionResult<HolidayDto>> AddHoliday(AddHolidayRequest input)
     {
         if (!TenantClaims.TryGetOrganizationId(User, out var organizationId))
@@ -98,6 +100,7 @@ public sealed class OrganizationSettingsController(FixPilotDbContext db) : Contr
 
     [HttpDelete("holidays/{id:guid}")]
     [Authorize(Roles = "Admin,Owner")]
+    [Authorize(Policy = "permission:organization.manage")]
     public async Task<IActionResult> DeleteHoliday(Guid id)
     {
         if (!TenantClaims.TryGetOrganizationId(User, out var organizationId))
@@ -129,6 +132,7 @@ public sealed class OrganizationSettingsController(FixPilotDbContext db) : Contr
 
     [HttpPost("categories")]
     [Authorize(Roles = "Admin,Owner")]
+    [Authorize(Policy = "permission:organization.manage")]
     public async Task<ActionResult<ServiceCategoryDto>> CreateCategory(
         CreateServiceCategoryRequest input)
     {
@@ -149,6 +153,7 @@ public sealed class OrganizationSettingsController(FixPilotDbContext db) : Contr
 
     [HttpPut("categories/{id:guid}")]
     [Authorize(Roles = "Admin,Owner")]
+    [Authorize(Policy = "permission:organization.manage")]
     public async Task<ActionResult<ServiceCategoryDto>> UpdateCategory(
         Guid id,
         UpdateServiceCategoryRequest input)
@@ -174,6 +179,7 @@ public sealed class OrganizationSettingsController(FixPilotDbContext db) : Contr
 
     [HttpDelete("categories/{id:guid}")]
     [Authorize(Roles = "Admin,Owner")]
+    [Authorize(Policy = "permission:organization.manage")]
     public async Task<IActionResult> DeactivateCategory(Guid id)
     {
         if (!TenantClaims.TryGetOrganizationId(User, out var organizationId))

@@ -12,17 +12,26 @@ public sealed class JwtTokenService(IConfiguration configuration)
         User user,
         OrganizationMembership membership,
         Organization organization,
-        IReadOnlyList<AuthWorkspace> workspaces)
+        IReadOnlyList<AuthWorkspace> workspaces,
+        Guid sessionId,
+        IReadOnlyList<string> permissions)
     {
-        var claims = new[]
+        var expiresAt = DateTimeOffset.UtcNow.AddMinutes(
+            int.Parse(configuration["Jwt:ExpiryMinutes"] ?? "15"));
+        var claims = new List<Claim>
         {
             new Claim(JwtRegisteredClaimNames.Sub, user.Id.ToString()),
             new Claim(JwtRegisteredClaimNames.Email, user.Email),
             new Claim(ClaimTypes.Name, user.Name),
             new Claim(ClaimTypes.Role, membership.Role.ToString()),
             new Claim("organization_id", organization.Id.ToString()),
-            new Claim("membership_id", membership.Id.ToString())
+            new Claim("membership_id", membership.Id.ToString()),
+            new Claim("sid", sessionId.ToString())
         };
+        if (membership.CustomRole is { IsActive: true } customRole)
+            claims.Add(new Claim("custom_role", customRole.Name));
+        claims.AddRange(permissions.Select(permission =>
+            new Claim("permission", permission)));
         var key = new SymmetricSecurityKey(Encoding.UTF8.GetBytes(
             configuration["Jwt:Key"] ?? throw new InvalidOperationException("Jwt:Key is required.")));
         var credentials = new SigningCredentials(key, SecurityAlgorithms.HmacSha256);
@@ -30,15 +39,14 @@ public sealed class JwtTokenService(IConfiguration configuration)
             issuer: configuration["Jwt:Issuer"],
             audience: configuration["Jwt:Audience"],
             claims: claims,
-            expires: DateTime.UtcNow.AddMinutes(
-                int.Parse(configuration["Jwt:ExpiryMinutes"] ?? "480")),
+            expires: expiresAt.UtcDateTime,
             signingCredentials: credentials);
 
         return new AuthResponse(
             new JwtSecurityTokenHandler().WriteToken(token),
             new AuthUser(user.Id, user.Name, user.Email, membership.Role.ToString(),
                 organization.Id, organization.Name, organization.Slug),
-            workspaces);
+            workspaces, expiresAt);
     }
 }
 
@@ -50,4 +58,5 @@ public sealed record AuthWorkspace(
     Guid OrganizationId, string OrganizationName, string OrganizationSlug, string Role);
 
 public sealed record AuthResponse(
-    string Token, AuthUser User, IReadOnlyList<AuthWorkspace> Workspaces);
+    string Token, AuthUser User, IReadOnlyList<AuthWorkspace> Workspaces,
+    DateTimeOffset ExpiresAt);

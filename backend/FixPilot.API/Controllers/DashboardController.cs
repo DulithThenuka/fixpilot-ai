@@ -7,7 +7,7 @@ using Microsoft.EntityFrameworkCore;
 namespace FixPilot.API.Controllers;
 
 [ApiController]
-[Authorize(Roles = "Admin,Owner,Manager")]
+[Authorize(Policy = "permission:analytics.read")]
 [Route("api/dashboard")]
 public sealed class DashboardController(FixPilotDbContext db) : ControllerBase
 {

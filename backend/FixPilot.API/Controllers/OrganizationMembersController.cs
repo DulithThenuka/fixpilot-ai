@@ -21,7 +21,7 @@ public sealed class OrganizationMembersController(
     : ControllerBase
 {
     [HttpGet("members")]
-    [Authorize(Roles = "Admin,Owner")]
+    [Authorize(Policy = "permission:members.manage")]
     public async Task<ActionResult<IEnumerable<OrganizationMemberDto>>> GetMembers()
     {
         if (!TenantClaims.TryGetOrganizationId(User, out var organizationId))
@@ -29,6 +29,7 @@ public sealed class OrganizationMembersController(
 
         var memberships = await db.OrganizationMemberships.AsNoTracking()
             .Include(item => item.User)
+            .Include(item => item.CustomRole)
             .Include(item => item.BranchAccess)
             .Where(item => item.OrganizationId == organizationId)
             .OrderBy(item => item.User!.Name)
@@ -38,6 +39,8 @@ public sealed class OrganizationMembersController(
                 item.User!.Name,
                 item.User.Email,
                 item.Role.ToString(),
+                item.CustomRole?.Name,
+                item.CustomRoleId,
                 item.Status.ToString(),
                 item.IsAllBranches,
                 item.BranchAccess.Select(access => access.BranchId).ToArray(),
@@ -46,7 +49,7 @@ public sealed class OrganizationMembersController(
     }
 
     [HttpPut("members/{membershipId:guid}")]
-    [Authorize(Roles = "Admin,Owner")]
+    [Authorize(Policy = "permission:members.manage")]
     public async Task<ActionResult<OrganizationMemberDto>> UpdateMember(
         Guid membershipId,
         UpdateMemberRequest input)
@@ -64,6 +67,7 @@ public sealed class OrganizationMembersController(
             item.Id == actorMembershipId && item.OrganizationId == organizationId);
         var membership = await db.OrganizationMemberships
             .Include(item => item.User)
+            .Include(item => item.CustomRole)
             .Include(item => item.BranchAccess)
             .SingleOrDefaultAsync(item =>
                 item.Id == membershipId && item.OrganizationId == organizationId);
@@ -73,6 +77,20 @@ public sealed class OrganizationMembersController(
             return Forbid();
         if (role == UserRole.Owner && actor.Role != UserRole.Owner)
             return Forbid();
+
+        OrganizationCustomRole? customRole = null;
+        if (input.CustomRoleId is Guid customRoleId)
+        {
+            customRole = await db.OrganizationCustomRoles.SingleOrDefaultAsync(item =>
+                item.Id == customRoleId &&
+                item.OrganizationId == organizationId &&
+                item.IsActive);
+            if (customRole is null || customRole.BaseRole != role)
+                return BadRequest(new
+                {
+                    message = "Select an active custom role based on the selected staff role."
+                });
+        }
 
         var removingLastAdmin = membership.Status == MembershipStatus.Active &&
             (membership.Role is UserRole.Owner or UserRole.Admin) &&
@@ -89,9 +107,13 @@ public sealed class OrganizationMembersController(
                 item.OrganizationId == organizationId && item.IsActive && branchIds.Contains(item.Id)) != branchIds.Length)
             return BadRequest(new { message = "One or more selected branches are invalid." });
 
+        var previousStatus = membership.Status;
+        var previousRole = membership.Role;
+        var previousCustomRoleId = membership.CustomRoleId;
         try
         {
             membership.Update(role, status, input.IsAllBranches);
+            membership.SetCustomRole(customRole?.Id);
         }
         catch (InvalidOperationException exception)
         {
@@ -102,12 +124,43 @@ public sealed class OrganizationMembersController(
         if (!input.IsAllBranches)
             db.BranchAccess.AddRange(branchIds.Select(id => new BranchAccess(membership.Id, id)));
 
+        var roleChanged = previousRole != role || previousCustomRoleId != customRole?.Id;
+        if ((previousStatus != status || roleChanged) && membership.User is not null)
+        {
+            if (status != MembershipStatus.Active || roleChanged)
+            {
+                var now = DateTimeOffset.UtcNow;
+                await db.AuthSessions
+                    .Where(item => item.MembershipId == membership.Id &&
+                        item.RevokedAt == null && item.ExpiresAt > now)
+                    .ExecuteUpdateAsync(setters => setters
+                        .SetProperty(item => item.RevokedAt, now)
+                        .SetProperty(item => item.RevokeReason,
+                            status != MembershipStatus.Active
+                                ? "membership-suspended"
+                                : "membership-role-changed"));
+            }
+
+            if (TenantClaims.TryGetUserId(User, out var actorUserId))
+                db.LoginSecurityEvents.Add(AuthSessionService.CreateEvent(
+                    actorUserId, organizationId, User.FindFirst("email")?.Value ?? "",
+                    HttpContext,
+                    previousStatus != status
+                        ? status == MembershipStatus.Suspended
+                            ? LoginSecurityEventType.AccountSuspended
+                            : LoginSecurityEventType.AccountReactivated
+                        : LoginSecurityEventType.PermissionChanged,
+                    $"Organization membership for {membership.User.Email} changed to role {role}, custom role {customRole?.Name ?? "none"}, and status {status}."));
+        }
+
         await db.SaveChangesAsync();
         return Ok(new OrganizationMemberDto(
             membership.Id,
             membership.User!.Name,
             membership.User.Email,
             membership.Role.ToString(),
+            customRole?.Name,
+            customRole?.Id,
             membership.Status.ToString(),
             membership.IsAllBranches,
             branchIds,
@@ -115,7 +168,7 @@ public sealed class OrganizationMembersController(
     }
 
     [HttpGet("invitations")]
-    [Authorize(Roles = "Admin,Owner")]
+    [Authorize(Policy = "permission:members.manage")]
     public async Task<ActionResult<IEnumerable<InvitationDto>>> GetInvitations()
     {
         if (!TenantClaims.TryGetOrganizationId(User, out var organizationId))
@@ -133,7 +186,7 @@ public sealed class OrganizationMembersController(
     }
 
     [HttpPost("invitations")]
-    [Authorize(Roles = "Admin,Owner")]
+    [Authorize(Policy = "permission:members.manage")]
     public async Task<ActionResult<CreateInvitationResponse>> CreateInvitation(
         CreateInvitationRequest input)
     {
@@ -196,7 +249,7 @@ public sealed class OrganizationMembersController(
     }
 
     [HttpDelete("invitations/{id:guid}")]
-    [Authorize(Roles = "Admin,Owner")]
+    [Authorize(Policy = "permission:members.manage")]
     public async Task<IActionResult> RevokeInvitation(Guid id)
     {
         if (!TenantClaims.TryGetOrganizationId(User, out var organizationId))
@@ -224,7 +277,8 @@ public sealed record UpdateMemberRequest(
     [param: Required] string Role,
     [param: Required] string Status,
     bool IsAllBranches,
-    Guid[]? BranchIds = null);
+    Guid[]? BranchIds = null,
+    Guid? CustomRoleId = null);
 
 public sealed record CreateInvitationRequest(
     [param: Required, EmailAddress, StringLength(320)] string Email,
@@ -232,8 +286,9 @@ public sealed record CreateInvitationRequest(
     Guid[]? BranchIds = null);
 
 public sealed record OrganizationMemberDto(
-    Guid Id, string Name, string Email, string Role, string Status,
-    bool IsAllBranches, Guid[] BranchIds, DateTimeOffset CreatedAt);
+    Guid Id, string Name, string Email, string Role, string? CustomRoleName,
+    Guid? CustomRoleId, string Status, bool IsAllBranches,
+    Guid[] BranchIds, DateTimeOffset CreatedAt);
 
 public sealed record InvitationDto(
     Guid Id, string Email, string Role, string Status,

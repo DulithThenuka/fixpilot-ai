@@ -15,7 +15,27 @@ public sealed class TenantLifecycleMiddleware(RequestDelegate next)
             path.Equals("/api/organization/profile", StringComparison.OrdinalIgnoreCase);
         var isWorkspaceSwitch = HttpMethods.IsPost(context.Request.Method) &&
             path.Equals("/api/auth/switch-workspace", StringComparison.OrdinalIgnoreCase);
-        if (context.User.Identity?.IsAuthenticated != true || isWorkspaceSwitch)
+        if (context.User.Identity?.IsAuthenticated != true)
+        {
+            await next(context);
+            return;
+        }
+
+        var sessionIdValue = context.User.FindFirst("sid")?.Value;
+        if (!Guid.TryParse(sessionIdValue, out var sessionId) ||
+            !await db.AuthSessions.AsNoTracking().AnyAsync(item =>
+                item.Id == sessionId &&
+                item.RevokedAt == null &&
+                item.ExpiresAt > DateTimeOffset.UtcNow &&
+                db.Users.Any(user => user.Id == item.UserId &&
+                    user.IsActive && user.EmailVerifiedAt != null)))
+        {
+            context.Response.StatusCode = StatusCodes.Status401Unauthorized;
+            await context.Response.WriteAsJsonAsync(new { message = "This session is no longer active. Sign in again." });
+            return;
+        }
+
+        if (isWorkspaceSwitch)
         {
             await next(context);
             return;

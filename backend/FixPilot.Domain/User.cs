@@ -32,6 +32,13 @@ public sealed class User
     public string Email { get; set; } = string.Empty;
     public string PasswordHash { get; set; } = string.Empty;
     public UserRole Role { get; set; }
+    public bool IsActive { get; set; } = true;
+    public DateTimeOffset? EmailVerifiedAt { get; set; }
+    public int FailedLoginAttempts { get; set; }
+    public DateTimeOffset? LockoutEndsAt { get; set; }
+    public bool IsMfaEnabled { get; set; }
+    public string? MfaSecretProtected { get; set; }
+    public string? PendingMfaSecretProtected { get; set; }
     public DateTimeOffset CreatedAt { get; private set; } = DateTimeOffset.UtcNow;
     public ICollection<OrganizationMembership> Memberships { get; } = new List<OrganizationMembership>();
 }
@@ -43,6 +50,8 @@ public sealed class OrganizationMembership
     public User? User { get; private set; }
     public Guid OrganizationId { get; private set; }
     public Organization? Organization { get; private set; }
+    public Guid? CustomRoleId { get; private set; }
+    public OrganizationCustomRole? CustomRole { get; private set; }
     public UserRole Role { get; private set; }
     public MembershipStatus Status { get; private set; } = MembershipStatus.Active;
     public bool IsAllBranches { get; private set; } = true;
@@ -73,6 +82,43 @@ public sealed class OrganizationMembership
         Role = role;
         Status = status;
         IsAllBranches = isAllBranches;
+    }
+
+    public void SetCustomRole(Guid? customRoleId) => CustomRoleId = customRoleId;
+}
+
+public sealed class OrganizationCustomRole
+{
+    public Guid Id { get; private set; } = Guid.NewGuid();
+    public Guid OrganizationId { get; set; }
+    public string Name { get; private set; } = string.Empty;
+    public UserRole BaseRole { get; private set; }
+    public bool IsActive { get; private set; } = true;
+    public DateTimeOffset CreatedAt { get; private set; } = DateTimeOffset.UtcNow;
+    public DateTimeOffset UpdatedAt { get; private set; } = DateTimeOffset.UtcNow;
+
+    private OrganizationCustomRole()
+    {
+    }
+
+    public OrganizationCustomRole(Guid organizationId, string name, UserRole baseRole)
+    {
+        OrganizationId = organizationId;
+        Update(name, baseRole, true);
+    }
+
+    public void Update(string name, UserRole baseRole, bool isActive)
+    {
+        if (string.IsNullOrWhiteSpace(name))
+            throw new ArgumentException("Custom role name is required.", nameof(name));
+        if (baseRole is not (UserRole.Manager or UserRole.Technician))
+            throw new ArgumentException(
+                "Custom roles must be based on Manager or Technician.", nameof(baseRole));
+
+        Name = name.Trim();
+        BaseRole = baseRole;
+        IsActive = isActive;
+        UpdatedAt = DateTimeOffset.UtcNow;
     }
 }
 

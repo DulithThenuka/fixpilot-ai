@@ -1,4 +1,5 @@
 using System.ComponentModel.DataAnnotations;
+using System.Security.Cryptography;
 using System.Text;
 using FixPilot.API.Services;
 using FixPilot.Infrastructure;
@@ -6,6 +7,7 @@ using FixPilot.Domain;
 using Microsoft.AspNetCore.Authorization;
 using Microsoft.AspNetCore.Identity;
 using Microsoft.AspNetCore.Mvc;
+using Microsoft.AspNetCore.RateLimiting;
 using Microsoft.EntityFrameworkCore;
 using Microsoft.EntityFrameworkCore.Storage;
 
@@ -17,13 +19,28 @@ namespace FixPilot.API.Controllers;
 public sealed class OrganizationController(
     FixPilotDbContext db,
     IPasswordHasher<User> passwordHasher,
-    JwtTokenService tokenService,
+    AuthEmailDelivery emailDelivery,
     ILogger<OrganizationController> logger) : ControllerBase
 {
     [AllowAnonymous]
+    [EnableRateLimiting("auth")]
     [HttpPost("register")]
-    public async Task<ActionResult<AuthResponse>> Register(OrganizationRegistrationRequest input)
+    public async Task<ActionResult<OrganizationRegistrationResponse>> Register(
+        OrganizationRegistrationRequest input)
     {
+        if (!emailDelivery.IsAvailable)
+            return StatusCode(StatusCodes.Status503ServiceUnavailable,
+                new { message = "Email delivery is not configured." });
+        if (input.Password.Length < 12 ||
+            !input.Password.Any(char.IsUpper) ||
+            !input.Password.Any(char.IsLower) ||
+            !input.Password.Any(char.IsDigit) ||
+            !input.Password.Any(character => !char.IsLetterOrDigit(character)))
+            return BadRequest(new
+            {
+                message = "Use at least 12 characters with uppercase and lowercase letters, a number, and a symbol."
+            });
+
         var ownerEmail = input.OwnerEmail.Trim().ToLowerInvariant();
         var slug = NormalizeSlug(string.IsNullOrWhiteSpace(input.Slug) ? input.Name : input.Slug);
         if (slug.Length is < 2 or > 100)
@@ -70,14 +87,25 @@ public sealed class OrganizationController(
                 db.ServiceCategories.Add(new ServiceCategory(
                     organization.Id, defaultCategories[index], "", index));
 
+            var rawToken = Convert.ToHexString(RandomNumberGenerator.GetBytes(32));
+            db.AuthActionTokens.Add(new AuthActionToken
+            {
+                UserId = user.Id,
+                OrganizationId = organization.Id,
+                Purpose = AuthActionTokenPurpose.EmailVerification,
+                TokenHash = Convert.ToHexString(SHA256.HashData(
+                    Encoding.UTF8.GetBytes(rawToken))),
+                ExpiresAt = DateTimeOffset.UtcNow.AddHours(24)
+            });
             await db.SaveChangesAsync();
+            var previewLink = await emailDelivery.SendActionLinkAsync(
+                user.Email, "Verify your FixPilot email address",
+                "/verify-email", rawToken, HttpContext.RequestAborted);
             await transaction.CommitAsync();
 
-            var workspaces = new[]
-            {
-                new AuthWorkspace(organization.Id, organization.Name, organization.Slug, UserRole.Owner.ToString())
-            };
-            return Ok(tokenService.Create(user, membership, organization, workspaces));
+            return Accepted(new OrganizationRegistrationResponse(
+                "Workspace created. Verify your email address before signing in.",
+                previewLink));
         }
         catch (DbUpdateException exception)
         {
@@ -88,6 +116,7 @@ public sealed class OrganizationController(
     }
 
     [HttpGet("profile")]
+    [Authorize(Policy = "permission:organization.read")]
     public async Task<ActionResult<OrganizationProfileDto>> GetProfile()
     {
         if (!TryGetOrganizationId(out var organizationId))
@@ -101,6 +130,7 @@ public sealed class OrganizationController(
 
     [HttpPut("profile")]
     [Authorize(Roles = "Admin,Owner")]
+    [Authorize(Policy = "permission:organization.manage")]
     public async Task<ActionResult<OrganizationProfileDto>> UpdateProfile(
         UpdateOrganizationProfileRequest input)
     {
@@ -131,6 +161,7 @@ public sealed class OrganizationController(
 
     [HttpPut("lifecycle")]
     [Authorize(Roles = "Admin,Owner")]
+    [Authorize(Policy = "permission:organization.manage")]
     public async Task<ActionResult<OrganizationProfileDto>> ChangeLifecycle(
         ChangeOrganizationLifecycleRequest input)
     {
@@ -159,7 +190,7 @@ public sealed class OrganizationController(
     }
 
     [HttpGet("dashboard")]
-    [Authorize(Roles = "Admin,Owner,Manager")]
+    [Authorize(Policy = "permission:analytics.read")]
     public async Task<ActionResult<OrganizationDashboardDto>> GetDashboard()
     {
         if (!TryGetOrganizationId(out var organizationId))
@@ -227,6 +258,9 @@ public sealed class OrganizationController(
         return builder.ToString().Trim('-');
     }
 }
+
+public sealed record OrganizationRegistrationResponse(
+    string Message, string? PreviewLink);
 
 public sealed record OrganizationRegistrationRequest(
     [param: Required, StringLength(200, MinimumLength = 2)] string Name,

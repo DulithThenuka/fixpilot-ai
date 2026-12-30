@@ -7,7 +7,19 @@ public enum RequestActivityType
     StatusChanged,
     WorkUpdate,
     CompletionSubmitted,
-    Completed
+    Completed,
+    PriorityChanged,
+    SeverityChanged,
+    DuplicateLinked,
+    SlaPaused,
+    SlaResumed,
+    SlaBreached,
+    Escalated,
+    CommentAdded,
+    AttachmentAdded,
+    Reopened,
+    Cancelled,
+    AttachmentRemoved
 }
 
 public sealed class RequestActivity

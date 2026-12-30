@@ -24,11 +24,14 @@ services:
       ASPNETCORE_URLS: http://+:8080
       ConnectionStrings__DefaultConnection: Host=postgres;Port=5432;Database=fixpilot;Username=fixpilot;Password=fixpilot
       Frontend__Origin: http://localhost:5173
+      DataProtection__KeysPath: /var/keys
     ports:
       - "8080:8080"
     depends_on:
       postgres:
         condition: service_healthy
+    volumes:
+      - data-protection-keys:/var/keys
 
   frontend:
     build:
@@ -43,3 +46,4 @@ services:
 
 volumes:
   postgres-data:
+  data-protection-keys:

@@ -11,6 +11,7 @@ namespace FixPilot.API.Controllers;
 
 [ApiController]
 [Authorize(Roles = "Technician")]
+[Authorize(Policy = "permission:workorders.update")]
 [Route("api/technician-portal/work-orders")]
 public sealed class TechnicianWorkOrdersController(FixPilotDbContext db) : ControllerBase
 {
@@ -63,8 +64,9 @@ public sealed class TechnicianWorkOrdersController(FixPilotDbContext db) : Contr
         if (technician is null)
             return Conflict(new { message = "A technician profile is not linked to this account." });
         if (!Enum.TryParse<RequestStatus>(input.Status, true, out var status) ||
-            status is not (RequestStatus.InProgress or RequestStatus.OnHold))
-            return BadRequest(new { message = "Select In Progress or On Hold." });
+            status is not (RequestStatus.InProgress or RequestStatus.OnHold or
+                RequestStatus.WaitingForCustomer))
+            return BadRequest(new { message = "Select In Progress, On Hold, or Waiting for Customer." });
         if (string.IsNullOrWhiteSpace(input.Note))
             return BadRequest(new { message = "A work update is required." });
 
@@ -78,6 +80,24 @@ public sealed class TechnicianWorkOrdersController(FixPilotDbContext db) : Contr
             try
             {
                 request.TransitionTo(status);
+                if (status is RequestStatus.OnHold or RequestStatus.WaitingForCustomer)
+                    request.PauseSla(input.Note, DateTimeOffset.UtcNow);
+                else if (status == RequestStatus.InProgress &&
+                    request.SlaPausedAt is { } pausedAt)
+                {
+                    var now = DateTimeOffset.UtcNow;
+                    var responseDue = request.ResponseDueAt;
+                    var resolutionDue = request.ResolutionDueAt;
+                    var pausedMinutes = await BusinessTimeCalculator.DifferenceInMinutesAsync(
+                        db, request.OrganizationId, pausedAt, now);
+                    request.ResumeSla(now, pausedMinutes);
+                    if (responseDue is not null && request.FirstRespondedAt is null)
+                        request.ResponseDueAt = await BusinessTimeCalculator.AddMinutesAsync(
+                            db, request.OrganizationId, responseDue.Value, pausedMinutes);
+                    if (resolutionDue is not null && request.ResolvedAt is null)
+                        request.ResolutionDueAt = await BusinessTimeCalculator.AddMinutesAsync(
+                            db, request.OrganizationId, resolutionDue.Value, pausedMinutes);
+                }
             }
             catch (InvalidOperationException exception)
             {
