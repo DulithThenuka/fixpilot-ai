@@ -1,5 +1,6 @@
 import { useCallback, useEffect, useState } from 'react'
 import type { FormEvent } from 'react'
+import { AccountAccessControl } from './AccountAccessControl'
 import './OrganizationAdmin.css'
 
 type Profile = {
@@ -29,6 +30,8 @@ type Member = {
   name: string
   email: string
   role: string
+  customRoleName: string | null
+  customRoleId: string | null
   status: string
   isAllBranches: boolean
   branchIds: string[]
@@ -59,6 +62,13 @@ type BusinessHour = {
 }
 
 type Holiday = { id: string; date: string; name: string }
+type CustomRole = {
+  id: string
+  name: string
+  baseRole: string
+  isActive: boolean
+  permissions: string[]
+}
 type Dashboard = {
   totalRequests: number
   openRequests: number
@@ -71,7 +81,7 @@ type Dashboard = {
 
 const apiUrl = import.meta.env.VITE_API_URL ?? 'http://localhost:8080'
 const dayNames = ['Sunday', 'Monday', 'Tuesday', 'Wednesday', 'Thursday', 'Friday', 'Saturday']
-const tabs = ['Overview', 'Profile', 'Branches', 'Team & invitations', 'Business hours', 'Holidays', 'Categories', 'Lifecycle']
+const tabs = ['Overview', 'Profile', 'Branches', 'Team & invitations', 'Roles & permissions', 'Business hours', 'Holidays', 'Categories', 'Lifecycle']
 
 export function OrganizationAdmin({ token, onProfileChanged }: {
   token: string
@@ -82,6 +92,7 @@ export function OrganizationAdmin({ token, onProfileChanged }: {
   const [dashboard, setDashboard] = useState<Dashboard | null>(null)
   const [branches, setBranches] = useState<Branch[]>([])
   const [members, setMembers] = useState<Member[]>([])
+  const [customRoles, setCustomRoles] = useState<CustomRole[]>([])
   const [invitations, setInvitations] = useState<Invitation[]>([])
   const [categories, setCategories] = useState<ServiceCategory[]>([])
   const [hours, setHours] = useState<BusinessHour[]>([])
@@ -119,7 +130,7 @@ export function OrganizationAdmin({ token, onProfileChanged }: {
         return
       }
 
-      const [nextDashboard, nextBranches, nextHours, nextHolidays, nextCategories, nextMembers, nextInvitations] =
+      const [nextDashboard, nextBranches, nextHours, nextHolidays, nextCategories, nextMembers, nextInvitations, nextCustomRoles] =
         await Promise.all([
           request<Dashboard>('/api/organization/dashboard'),
           request<Branch[]>('/api/branches'),
@@ -128,6 +139,7 @@ export function OrganizationAdmin({ token, onProfileChanged }: {
           request<ServiceCategory[]>('/api/organization/categories'),
           request<Member[]>('/api/organization/members'),
           request<Invitation[]>('/api/organization/invitations'),
+          request<CustomRole[]>('/api/permissions/custom-roles'),
         ])
       setError('')
       setDashboard(nextDashboard)
@@ -137,6 +149,7 @@ export function OrganizationAdmin({ token, onProfileChanged }: {
       setCategories(nextCategories)
       setMembers(nextMembers)
       setInvitations(nextInvitations)
+      setCustomRoles(nextCustomRoles)
     } catch (reason) {
       setError(reason instanceof Error ? reason.message : 'Could not load organization settings.')
     } finally {
@@ -200,6 +213,7 @@ export function OrganizationAdmin({ token, onProfileChanged }: {
           status: formValue(form, 'status'),
           isAllBranches: formValue(form, 'isAllBranches') === 'all',
           branchIds: form.getAll('branchIds').map(String),
+          customRoleId: formValue(form, 'customRoleId') || null,
         }),
       })
     }, 'Membership updated.')
@@ -367,10 +381,15 @@ export function OrganizationAdmin({ token, onProfileChanged }: {
           {tab === 'Team & invitations' && <TeamPanel
             members={members}
             invitations={invitations}
+            customRoles={customRoles}
             branches={branches.filter((branch) => branch.isActive)}
             onUpdate={updateMember}
             onInvite={createInvitation}
             onRevoke={revokeInvitation}
+          />}
+          {tab === 'Roles & permissions' && <AccountAccessControl
+            token={token}
+            onRolesChanged={load}
           />}
           {tab === 'Business hours' && <HoursPanel hours={hours} onChange={setHours} onSubmit={saveHours} />}
           {tab === 'Holidays' && <HolidaysPanel holidays={holidays} onAdd={addHoliday} onDelete={deleteHoliday} />}
@@ -449,9 +468,10 @@ function BranchesPanel({ branches, onCreate, onDeactivate }: {
   )
 }
 
-function TeamPanel({ members, invitations, branches, onUpdate, onInvite, onRevoke }: {
+function TeamPanel({ members, invitations, customRoles, branches, onUpdate, onInvite, onRevoke }: {
   members: Member[]
   invitations: Invitation[]
+  customRoles: CustomRole[]
   branches: Branch[]
   onUpdate: (event: FormEvent<HTMLFormElement>, member: Member) => Promise<void>
   onInvite: (event: FormEvent<HTMLFormElement>) => Promise<void>
@@ -478,6 +498,12 @@ function TeamPanel({ members, invitations, branches, onUpdate, onInvite, onRevok
           <label>Role<select name="role" defaultValue={member.role} disabled={member.role === 'Owner'}>
             <option>Owner</option><option>Admin</option><option>Manager</option><option>Technician</option>
           </select></label>
+          {(member.role === 'Manager' || member.role === 'Technician') &&
+            <label>Custom role<select name="customRoleId" defaultValue={member.customRoleId ?? ''}>
+              <option value="">Default {member.role} permissions</option>
+              {customRoles.filter((role) => role.isActive && role.baseRole === member.role).map((role) =>
+                <option value={role.id} key={role.id}>{role.name}</option>)}
+            </select></label>}
           <label>Status<select name="status" defaultValue={member.status}><option>Active</option><option>Suspended</option></select></label>
           <label className="org-check"><input type="checkbox" name="isAllBranches" value="all" defaultChecked={member.isAllBranches} /> All branches</label>
           <label>Branch access<select name="branchIds" multiple size={Math.min(3, Math.max(branches.length, 2))} defaultValue={member.branchIds}>{branches.map((branch) =>

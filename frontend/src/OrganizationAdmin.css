@@ -101,8 +101,30 @@
 .org-invite-link { overflow-wrap: anywhere; background: #eef7ff; color: #205a81; }
 .org-invite-link a { color: inherit; font-weight: 700; }
 
+.access-control { display: grid; gap: 16px; }
+.access-intro { display: flex; align-items: flex-start; justify-content: space-between; gap: 16px; }
+.access-intro h3 { margin: 0; color: var(--ink); font-size: 20px; }
+.access-intro > p { max-width: 430px; margin: 0; color: var(--muted); font-size: 13px; line-height: 1.5; }
+.access-custom-grid { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 16px; }
+.permission-list {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(210px, 1fr));
+  gap: 8px 12px;
+  margin: 0;
+  padding: 14px;
+  border: 1px solid var(--line);
+  border-radius: 8px;
+}
+.permission-list legend { padding: 0 6px; color: var(--muted); font-size: 12px; font-weight: 750; }
+.permission-list label { display: flex; align-items: center; gap: 8px; color: var(--ink); font-size: 12px; font-weight: 600; }
+.permission-list input { flex: 0 0 16px; width: 16px; height: 16px; }
+.access-actions { display: flex; flex-wrap: wrap; gap: 8px; }
+.access-actions .danger-button { height: 34px; padding: 0 10px; font-size: 11px; }
+
 @media (max-width: 850px) {
   .org-panel-grid { grid-template-columns: 1fr; }
+  .access-custom-grid { grid-template-columns: 1fr; }
+  .access-intro { display: grid; }
   .hours-row { grid-template-columns: 1fr auto auto; }
   .hours-row label:first-of-type { grid-column: 2; }
   .hours-row label:last-of-type { grid-column: 3; }
