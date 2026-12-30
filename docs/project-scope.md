@@ -104,6 +104,8 @@ AI recommendations support this workflow but do not make high-impact assignments
 
 ## Delivery milestones
 
+The roadmap milestones below are delivery stages; product module numbering is tracked separately in the repository baseline.
+
 | Milestone | Outcome | Exit criteria |
 | --- | --- | --- |
 | M0 — Running foundation | React, ASP.NET Core, PostgreSQL, and Docker run together | Clean build; health checks pass; setup works from a fresh clone |
@@ -157,19 +159,42 @@ controlled notes, complaints and status history, feedback reporting, customer ta
 portal memberships, and previewable CSV import/export. Customer sites can be associated with
 service requests. The schema initializer is additive for existing databases.
 
+Module 4 extends service-request operations with request type/source/severity fields, duplicate
+suggestions and links, assignment recommendations, internal and customer-visible comments,
+validated attachments, cancellation/reopening, business-hours SLAs, pause/resume and escalation
+history, policy configuration, and operational analytics. Attachment uploads require a configured
+ClamAV service; files are stored in PostgreSQL in this implementation.
+
+Core Foundation Part 1 adds verified-email sign-in, password recovery/change, adaptive password
+hashing, MFA using TOTP, rate-limited login and lockout tracking, hashed rotating refresh tokens,
+session listing/revocation, login-security events, permission overrides, and tenant-specific
+custom Manager/Technician roles. Refresh tokens are HttpOnly cookies; access tokens have a
+configured short lifetime. Development can return action-link previews when SMTP is unavailable.
+Production requires SMTP, a private JWT key, and a persistent protected data-protection key ring.
+
 The application is **not yet production-ready**. Remaining gaps include:
 
 - Schema changes currently use `EnsureCreated` plus an idempotent PostgreSQL initializer; versioned
   EF Core migrations and a documented upgrade/rollback procedure are still needed.
-- Invitation links are returned by the API, but no email-delivery provider is configured.
+- Email verification and recovery support SMTP configuration, but no production email provider is
+  configured; organization invitations are shareable links and are not emailed.
+- Attachment scanning returns an explicit service-unavailable error until ClamAV is configured;
+  PostgreSQL-backed upload storage is not a scalable object-storage lifecycle.
+- Production deployment must supply a private JWT signing key, TLS, a persistent and protected
+  data-protection key ring, secure database secrets, and operational backup/restore.
 - Branch access currently filters the branch list; existing customer, technician, and request
   records are not branch-linked and therefore do not support branch-level filtering.
-- Binary evidence uploads and their storage lifecycle are not implemented; technicians can record
-  textual work notes and minutes only.
+- CRM does not yet include asset or service-contract management, saved-segment analytics,
+  account-manager assignment workflows, file attachments, outbound customer communications,
+  or AI-generated customer insights.
+- Technician work-order evidence uploads and their storage lifecycle are not implemented;
+  technicians can record textual work notes and minutes only. Module 4 request attachments are a
+  separate staff/customer feature.
 - Demo users and records are still initialized during login for the starter/demo workflow.
 - AI triage remains deterministic keyword matching, not an external LLM integration.
-- Request history is available for new events, but notifications, attachments, billing, and
-  knowledge-base/RAG workflows are not complete.
-- Automated coverage is limited; tenant-isolation, role, invitation, lifecycle, and request-flow
-  integration tests should be added before production use.
+- Notifications, billing, and knowledge-base/RAG workflows are not complete. Request attachments
+  require ClamAV, and request classification remains deterministic rather than model-powered.
+- Automated coverage is limited to focused service tests; tenant isolation, role changes, session
+  rotation/reuse, action-token single use, invitation, lifecycle, SLA, and request-flow integration
+  tests should be added before production use.
 
